@@ -14,10 +14,10 @@ When you build on a starter template, you get a head start. Then the template mo
 npx @nestledjs/upgrades apply
 ```
 
-That's it. Your project catches up with the template, on a branch, with your tests run for you.
+That's it. Your project catches up with the template, on the branch you have checked out, with your tests run for you.
 
 {% callout title="Security patches, without the manual diffing" %}
-The single most important thing this gives you: when a security fix lands in the template — like the [`@graphqlOmit` GraphQL exposure fix](/docs/generators-changelog#1-1-3) — it flows to your project as a reviewable, tested change instead of something you have to notice, understand, and port by hand. Run `apply` on a schedule or in CI and you simply review the pull requests it opens.
+The single most important thing this gives you: when a security fix lands in the template — like the [`@graphqlOmit` GraphQL exposure fix](/docs/generators-changelog#1-1-3) — it flows to your project as a reviewable, tested change instead of something you have to notice, understand, and port by hand. Run `apply --branch --pr` on a schedule or in CI and you simply review the pull requests it opens.
 {% /callout %}
 
 ---
@@ -32,7 +32,7 @@ npx @nestledjs/upgrades init
 
 # any time you want to catch up
 npx @nestledjs/upgrades check    # what's new for me?
-npx @nestledjs/upgrades apply    # bring it in — on a branch, verified, committed
+npx @nestledjs/upgrades apply    # bring it in — verified and committed on your current branch
 ```
 
 No dependency is added to your project. `npx` runs the latest updater on demand, so your tooling is always current while the updates themselves come from the channel you chose.
@@ -55,14 +55,16 @@ Updates flow through channels. New projects follow **stable** by default — cha
 
 ### Every apply is safe by construction
 
-`apply` never touches your working branch. It:
+`apply` works on the branch you have checked out — usually a branch you created for the upgrade. Pass `--branch` and it creates (or reuses) a dedicated `nestled-update/<channel>-<release>` branch instead. It:
 
-1. creates a dedicated `nestled-update/*` branch,
-2. applies each pending change with a 3-way merge, so unrelated local edits are respected,
-3. runs your project's own lint and tests,
-4. commits — or, with `--pr`, opens a pull request for review.
+1. applies each pending change — a patch with a 3-way merge fallback so unrelated local edits are respected, a package version bump with a lockfile refresh, or both,
+2. runs verification — the note's own `verification` commands when it lists them, otherwise your project's `lint` and `test` scripts (override with `--verify "<cmd>,<cmd>"`),
+3. commits — or, with `--branch --pr`, pushes and opens a pull request for review,
+4. records an outcome in `.nestled/upgrade-log.yaml` only for notes that don't have one yet. A decision you already recorded there is never overwritten.
 
-If anything fails, it **rolls back cleanly**. You never end up with a half-applied update or a broken tree.
+If anything fails, it **rolls back its own work cleanly**. You never end up with a half-applied update or a broken tree.
+
+`apply` refuses up front, before changing anything, when it can't finish cleanly: on a detached HEAD without `--branch`, with uncommitted changes (unless you pass `--allow-dirty`), or with `--pr` on a long-lived branch such as `main` or `develop`. It has no `--dry-run`; use `check` to preview what's pending. These behaviors arrived in `@nestledjs/upgrades` 0.4.0 — earlier versions always switched to a `nestled-update/*` branch.
 
 ---
 
@@ -70,9 +72,21 @@ If anything fails, it **rolls back cleanly**. You never end up with a half-appli
 
 Be clear-eyed about this, because it's where the design earns its trust.
 
-**Automatic.** When a change touches code you haven't customized, it just applies — patch, dependency bump, tests, commit. You can run `apply` on a schedule (or in CI) and simply review the pull requests it opens. No babysitting.
+**Automatic.** When a change touches code you haven't customized, it just applies — patch, dependency bump, tests, commit. You can run `apply --branch --pr` on a schedule (or in CI) and simply review the pull requests it opens. No babysitting.
 
-**Deliberately not automatic.** When a change collides with code you've forked — or when your tests fail after applying — `nestled-update` stops, rolls the change back, and reports it as **blocked**, along with a plain-language description of the _intent_ of the change (this is the same [upgrade note](/docs/upgrade-notes) the maintainer authored). That's your signal to make the equivalent edit yourself, or hand the intent to a coding agent. The tool will never silently overwrite a decision you made in your own codebase.
+**Deliberately not automatic.** When a change collides with code you've forked — or when your tests fail after applying — `nestled-update` stops, rolls the run back, and reports the change as **needing adaptation**, along with a plain-language description of the _intent_ of the change (this is the same [upgrade note](/docs/upgrade-notes) the maintainer authored). The note stays pending and is offered again on the next run. That's your signal to make the equivalent edit yourself, or hand the intent to a coding agent. The tool will never silently overwrite a decision you made in your own codebase.
+
+**Needs your judgment.** Some notes carry a `review` instruction — a decision the template author can't make for you, such as which storage providers your app actually uses. `apply` still performs any mechanical part of the note and commits it, but records it as `needs-review` and keeps surfacing the review text on every `check` and `apply` until you resolve it.
+
+### Recording what you did
+
+Once you've adapted a note (or decided it doesn't apply), record the outcome yourself in `.nestled/upgrade-log.yaml`, keyed by the note's exact `id`: `adapted`, `skipped`, `superseded`, `not-applicable`, or `blocked` if it genuinely can't go in. Then run `apply` again from the project:
+
+```shell
+npx @nestledjs/upgrades apply --project .
+```
+
+Your recorded outcomes are kept as written. Once every note in a release has a terminal outcome (`applied`, `adapted`, `skipped`, `superseded`, or `not-applicable`), the project's baseline moves past that release; any later pending notes are applied and verified on the same branch. Commit the ledger change. Never edit `baselineRelease` by hand. A note you recorded as `blocked` is never re-attempted, and it holds the baseline below its release, so reserve it for changes that really can't go in.
 
 {% callout title="Apply everything that's safe, be honest about everything that isn't" %}
 That boundary is the whole point. Clean changes land untouched; anything that would collide with your customizations stops for review instead of guessing. Your branches stay yours, and your tests gate every change.
@@ -98,7 +112,7 @@ Your fleet dogfoods every change before your customers ever see it.
 
 - **No lock-in.** Nothing is installed in your project. Stop using it and there's nothing to remove.
 - **No new trust surface.** The feed lives in the template repo you already use. Patches are exact git blobs tied to the commit that produced them.
-- **No surprises.** Your branches are untouched, your tests gate every change, and conflicts stop for review instead of guessing.
+- **No surprises.** It never switches branches unless you ask, your tests gate every change, and conflicts stop for review instead of guessing.
 - **Always current tooling.** Because you run it via `npx`, you always get the latest updater — while the updates themselves come from the channel you chose.
 
 ---
@@ -119,4 +133,4 @@ npx @nestledjs/upgrades check
 npx @nestledjs/upgrades apply
 ```
 
-Run `npx @nestledjs/upgrades help` for the full command list. Your first update is one command away.
+Run `npx @nestledjs/upgrades help` for the full command and option list (`status` prints your channel, baseline, and recorded outcomes). Your first update is one command away.

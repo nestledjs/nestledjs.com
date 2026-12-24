@@ -18,10 +18,10 @@ If you'd rather go straight to the cloud, use the **Nestled Railway template** t
 
 Before you begin, make sure you have the following installed:
 
-- **Node.js 20+** — Download from [nodejs.org](https://nodejs.org/). The template uses Node 22.
-- **pnpm** — Install with `npm install -g pnpm`
+- **Node.js 24.23 or later, below 25** — Download from [nodejs.org](https://nodejs.org/). The template's `engines` field requires `>=24.23.0 <25`, and `.nvmrc` and `.tool-versions` pin 24.23.0.
+- **pnpm 10.33** — The template pins `pnpm@10.33.0` in `packageManager` and `engines`. Install it with `npm install -g pnpm@10.33.0`
 - **Git** — For cloning the template
-- **Docker** — Required for PostgreSQL, Redis, and Mailhog. [Get Docker](https://docs.docker.com/engine/install/).
+- **Docker** — Required for PostgreSQL (plus a separate test database for the API e2e suite), Redis, and Mailhog. [Get Docker](https://docs.docker.com/engine/install/).
 
 {% callout title="Why pnpm?" %}
 Nestled uses pnpm for package management. Its efficient disk usage and strict dependency resolution make it ideal for monorepos with many packages.
@@ -99,13 +99,13 @@ The key variables you may want to customize in `.env`:
 
 ### Core settings
 
-| Variable     | Default                 | Description                                                                                                                                      |
-| ------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `APP_NAME`   | `your-app-name`         | Application name, used in emails and 2FA                                                                                                         |
-| `PORT`       | `3000`                  | API server port                                                                                                                                  |
-| `JWT_SECRET` | `JWT_SECRET`            | **Change this** — secret for signing auth tokens                                                                                                 |
-| `API_URL`    | `http://localhost:3000` | API origin (scheme + host + port). Origin only — no path and no `/api` suffix; the app appends `/api`. An invalid value fails the API at startup |
-| `SITE_URL`   | `http://localhost:4200` | Frontend base URL                                                                                                                                |
+| Variable     | Default                 | Description                                                                                                                                                                                                                                                                                                                                        |
+| ------------ | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `APP_NAME`   | `your-app-name`         | Application name, used in emails and 2FA                                                                                                                                                                                                                                                                                                           |
+| `PORT`       | `3000`                  | API server port                                                                                                                                                                                                                                                                                                                                    |
+| `JWT_SECRET` | Empty                   | **Set this** outside local development — signs every session and every emailed code and link. Generate one with `openssl rand -hex 32`. Left empty, the API uses a built-in development value only when `NODE_ENV` is `development` or `test`; anywhere else it refuses to start without a value or with a placeholder published with the template |
+| `API_URL`    | `http://localhost:3000` | API origin (scheme + host + port). Origin only — no path and no `/api` suffix; the app appends `/api`. An invalid value fails the API at startup                                                                                                                                                                                                   |
+| `SITE_URL`   | `http://localhost:4200` | Frontend base URL                                                                                                                                                                                                                                                                                                                                  |
 
 ### Database
 
@@ -162,7 +162,7 @@ nx serve api
 nx serve web
 
 # Terminal 3 — SDK type generation (watches for changes)
-pnpm sdk watch
+pnpm sdk:watch
 ```
 
 ### Verify everything works
@@ -181,6 +181,6 @@ The real power of Nestled is the code generation pipeline. Try adding a model to
 1. Edit `libs/api/prisma/src/lib/schemas/schema.prisma`
 2. Run `pnpm db-update` — regenerates your entire API, types, and SDK
 3. Run `pnpm prisma db push` — applies schema changes to the database
-4. Your API now has full CRUD for the new model, and your frontend has typed queries ready to use
+4. Your API now has generated CRUD for the new model, and the SDK has typed admin operations for it. Generated CRUD is an admin-only management surface; user-facing operations are explicit resolvers you write (see [Generators](/docs/generators))
 
 See the [Commands reference](/docs/commands) for details on every available script, or read about the [Architecture](/docs/architecture) to understand how all the pieces fit together.

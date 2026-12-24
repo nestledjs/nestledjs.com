@@ -28,7 +28,7 @@ API_URL=http://localhost:3000
 SITE_URL=http://localhost:4200
 ```
 
-OAuth providers are automatically enabled when both client ID and secret are provided. If credentials are missing, that provider is silently disabled.
+OAuth providers are automatically enabled when both client ID and secret are provided. If credentials are missing, that provider is silently disabled. Placeholder values beginning with `your-` count as missing, so an uncommented `.env.example` line does not enable a provider by accident.
 
 ---
 
@@ -97,30 +97,55 @@ GITHUB_OAUTH_CLIENT_SECRET=your-client-secret
 
 ```text
 User clicks "Sign in with Google/GitHub"
-  -> Redirect to: /api/auth/{provider}/authorize
+  -> Redirect to: {API_URL}/api/auth/{provider}/authorize
+       (sets a signed, short-lived state cookie)
   -> Provider authentication page
-  -> Callback to: /api/auth/{provider}/callback?code=...
-  -> Backend exchanges code for user profile
+  -> Callback to: /api/auth/{provider}/callback?code=...&state=...
+  -> Backend checks the state against the cookie, then exchanges code for user profile
   -> Find or create user account
+  -> 2FA enabled? Redirect to {SITE_URL}/login?oauth_2fa=... for the code
   -> Set authentication cookie
   -> Redirect to: {SITE_URL}/auth/oauth-success
 ```
 
+### State and nonce
+
+The authorize route issues a random `state`, sends it to the provider, and stores it in an `HttpOnly`, `SameSite=Lax`, host-only cookie signed with `JWT_SECRET` that expires after 10 minutes. Over HTTPS the cookie is named `__Host-nestled_oauth_state_<provider>`, over plain HTTP `nestled_oauth_state_<provider>`. The callback clears the cookie and refuses with `invalid_state`, before any code is exchanged, unless exactly one such cookie is present, it is valid, and its state matches the callback's. Google sign-in also sends a `nonce` derived from the state and checks it in the ID token.
+
+{% callout type="warning" title="Sign-in links must go to the API's own origin" %}
+Because the state cookie is host-only, every sign-in button must link to `{API_URL}/api/auth/google/authorize` or `{API_URL}/api/auth/github/authorize`, on the same host as the callback URL registered with the provider. A link that goes through another host (such as a path the web server proxies) or straight to the provider ends on the `invalid_state` error page. A sign-in must also be finished in the same browser within 10 minutes; with two sign-ins to the same provider open in two tabs, only the last one started completes.
+{% /callout %}
+
 ### New user registration via OAuth
 
-When a user signs in with OAuth for the first time:
+When a user signs in with OAuth for the first time and no account holds the address:
 
-1. Email, name, and avatar are fetched from the provider
-2. A new user account is created with the OAuth email
-3. Email is marked as verified (OAuth providers verify emails)
-4. No password is set (OAuth-only account)
-5. An `OAuthAccount` record links the user to the provider
-6. If invited via an organization invite, the user is added to that organization
+1. Email and name are fetched from the provider
+2. The signup checks a password signup gets are applied: public signup must be open (`PUBLIC_SIGNUP_ENABLED`), the address must pass the email hygiene checks, and the per-IP signup limit applies. The provider redirect stands in for the captcha
+3. A new user account is created with the OAuth email
+4. The email is marked as verified only if the provider asserts it is verified. Otherwise, with `REQUIRE_EMAIL_VERIFICATION=true`, the account verifies by email before it gets a session
+5. No password is set (OAuth-only account)
+6. An `OAuthAccount` record links the user to the provider
 7. A JWT token is generated and set as an httpOnly cookie
+
+### Address matches an existing account
+
+When the provider identity is not linked yet but its address belongs to an existing account:
+
+| Situation                                                                                      | Result                                              |
+| ---------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| The provider does not assert the address as verified                                           | Refused (`email_not_verified`)                      |
+| The account's email row for the address is verified                                            | Provider linked, user signed in                     |
+| The address is the unverified primary of an account that has never proven any address          | The provider sign-in claims the account (see below) |
+| The address is unverified on an established account (verified before, or email change pending) | Refused (`account_not_verified`); nothing changes   |
+| The address is only an unverified secondary address                                            | Refused (`account_not_verified`)                    |
+| The account is deactivated                                                                     | Refused (`account_disabled`)                        |
+
+When a provider sign-in claims a never-verified account, the provider's verification is the first proof of who owns the address. The account keeps its profile, organizations, memberships and data, but loses every credential issued before: its password, sessions, API and MCP tokens, two-factor setup and other linked providers. The address is mailed a notice, and the user can set a password later with "Forgot your password?".
 
 ### Existing user linking
 
-Logged-in users can link an OAuth account to their profile. The system verifies the token with the provider and ensures the OAuth account is not already linked to another user.
+Logged-in users can link an OAuth account to their profile. The system verifies the token with the provider and ensures the OAuth account is not already linked to another user. Linking and unlinking are sensitive changes: they need the current password (or a mailed code, for an account without one) in the `confirmation` argument, and only the account owner's own signed-in session can make them, not an emulated session or an API token. Linking a provider mails a notice to the account's address. A token the provider rejects is a 403 `OAUTH_PROVIDER_REJECTED`, which does not sign the user out.
 
 ---
 
@@ -143,8 +168,11 @@ Returns which providers are configured and enabled.
 ### Link an OAuth account
 
 ```graphql
-mutation LinkOAuthAccount($input: LinkOAuthInput!) {
-  linkOAuthAccount(input: $input)
+mutation LinkOAuthAccount(
+  $input: LinkOAuthInput!
+  $confirmation: AccountConfirmationInput
+) {
+  linkOAuthAccount(input: $input, confirmation: $confirmation)
 }
 ```
 
@@ -155,13 +183,17 @@ Input:
   provider: OAuthProvider // GOOGLE | GITHUB
   token: string // OAuth access token or ID token
 }
+// confirmation: { currentPassword?: string; emailCode?: string }
 ```
 
 ### Unlink an OAuth account
 
 ```graphql
-mutation UnlinkOAuthAccount($input: UnlinkOAuthInput!) {
-  unlinkOAuthAccount(input: $input)
+mutation UnlinkOAuthAccount(
+  $input: UnlinkOAuthInput!
+  $confirmation: AccountConfirmationInput
+) {
+  unlinkOAuthAccount(input: $input, confirmation: $confirmation)
 }
 ```
 
@@ -206,6 +238,8 @@ const provider = searchParams.get('provider')
 const error = searchParams.get('error')
 ```
 
+Both parameters come from an untrusted redirect: show your own text for the codes you know rather than echoing them. The API sends `invalid_state`, `email_not_verified`, `account_not_verified`, `account_disabled`, `signup_disabled`, `too_many_attempts`, `email_not_accepted` and `authentication_failed`, or the provider's own `error` value.
+
 ### Linking an OAuth account
 
 ```typescript
@@ -220,6 +254,7 @@ const handleLinkGoogle = async () => {
         provider: 'GOOGLE',
         token: googleToken,
       },
+      confirmation: { currentPassword },
     },
   })
 }
@@ -264,9 +299,11 @@ model OAuthAccount {
 
 ## Security features
 
-- **Email verification** -- OAuth providers verify emails, so users created via OAuth are automatically verified
+- **Email verification** -- an account created through OAuth starts verified only when the provider asserts the address is verified
+- **State and nonce** -- the callback is bound to the browser that started the sign-in
+- **Second factor** -- users with 2FA enabled must still enter their code after a provider sign-in
 - **Account protection** -- users cannot unlink their only authentication method
-- **Secure token storage** -- JWT tokens are stored in httpOnly cookies with SameSite=lax
+- **Secure token storage** -- JWT tokens are stored in httpOnly cookies with SameSite=Lax
 - **Provider verification** -- Google ID tokens and GitHub authorization codes are verified server-side
 - **Duplicate prevention** -- unique constraint on `[provider, providerUserId]` prevents the same OAuth account from linking to multiple users
 
@@ -296,6 +333,10 @@ The OAuth app redirect URI does not match the actual callback URL. Verify:
 
 The GitHub user has no verified email or their email is private. Go to GitHub Settings then Emails and verify at least one email address.
 
+### `invalid_state` after the provider screen
+
+The sign-in did not start at the API's own `/api/auth/{provider}/authorize` route on the callback's host, it took longer than 10 minutes, or it was finished in another browser. The API logs a warning when a callback arrives without its state cookie.
+
 ### "This OAuth account is already linked"
 
 The OAuth account is already connected to another user. Sign in with that OAuth provider instead, or unlink from the other account first.
@@ -308,7 +349,8 @@ To add a new OAuth provider (e.g., Microsoft, Apple):
 
 1. Create a provider verification method in `oauth.service.ts`
 2. Add the provider to the `OAuthProvider` enum
-3. Create controller endpoints for authorize and callback
-4. Add environment variables for the client ID and secret
+3. Create controller endpoints for authorize and callback, issuing and checking `state` the same way (`issueOAuthState` and `oauthStateMatches` in `oauth-state.ts`)
+4. Route the "address matches an existing account" case through the same logic as Google and GitHub
+5. Add environment variables for the client ID and secret
 
 See the existing Google and GitHub implementations for reference.

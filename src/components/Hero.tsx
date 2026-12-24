@@ -24,7 +24,7 @@ pnpm prisma db push
 # Start development
 nx serve api
 nx serve web
-pnpm sdk watch`
+pnpm sdk:watch`
 
 const schemaCode = `// Design your schema — Nestled generates the rest
 

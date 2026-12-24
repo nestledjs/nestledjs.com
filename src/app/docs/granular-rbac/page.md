@@ -3,41 +3,68 @@ title: Granular RBAC Management
 nextjs:
   metadata:
     title: Granular RBAC Management
-    description: AI-ready feature spec for adding custom role creation, permission assignment UI, super admin dashboard, and user permission auditing to your Nestled application.
+    description: Custom organization roles, platform roles, and the access-control console that ship with the Nestled template, plus the original add-on spec for projects created before scoped RBAC.
 ---
 
-{% callout type="note" %}
-This is an [add-on idea](/docs/add-ons) -- a detailed AI-ready spec you can copy into your coding assistant to implement this feature. See [Add-On Ideas](/docs/add-ons) for how these work.
+{% callout type="note" title="Now part of the template" %}
+This started as an [add-on idea](/docs/add-ons). Current Nestled templates ship scoped RBAC: custom organization roles under **Settings > Roles**, platform roles for operators, and a platform access-control console at `/admin/access-control`. Start from the template's implementation, described below. The original spec further down predates it and is kept only for reference.
 {% /callout %}
 
-## What this add-on provides
+## What the template provides
 
-- **Custom role creation** -- organization owners can create roles like "Event Coordinator" or "Content Manager" with specific permissions
-- **Permission assignment UI** -- select which of the 18 system permissions each role should have
-- **Super admin dashboard** -- platform operators get visibility into all organizations, roles, and user permissions
-- **User permission auditing** -- view any user's effective permissions across all their organizations
+- **Custom organization roles** -- organization owners can create roles like "Event Coordinator" or "Content Manager" under **Settings > Roles** (`apps/web/app/routes/settings/roles.tsx`), choosing from the 18 organization permissions
+- **Default system roles** -- Owner, Admin and Member are system roles and cannot be edited or deleted through the management APIs
+- **Platform roles** -- operators get roles of their own, separate from any organization, with dotted permission keys such as `platform.users.read`, `platform.audit.read` and `platform.access-control.manage`
+- **Access-control console** -- `/admin/access-control` renders `PlatformAccessControl` from the [`@nestledjs/access-control`](https://www.npmjs.com/package/@nestledjs/access-control) package, wired to the template's GraphQL operations through an adapter. Callers with `platform.access-control.read` but not `manage` get a read-only view
+- **Scoped decorators** -- `@RequireOrganizationPermission()` and `@RequirePlatformPermission()` (and their `RequireAll...` forms) declare every role-gated operation's policy, so `nestled-doctor` can audit it
 
-## Who needs this
+## Organization permissions
 
-- Multi-tenant SaaS applications with diverse customers who need different role structures
-- Applications with compliance requirements for access documentation
-- Platforms where different organizations have different workflows
-- Apps with many feature areas requiring separate access control
+| Subject      | Actions                      |
+| ------------ | ---------------------------- |
+| organization | read, update, delete         |
+| member       | read, invite, update, remove |
+| role         | read, create, update, delete |
+| billing      | read, manage                 |
+| team         | read, create, update, delete |
+| audit        | read                         |
 
-## What already exists
+| Role   | Permissions                                                                                                                       |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| Owner  | All 18                                                                                                                            |
+| Admin  | 11: `organization:read/update`, `member:read/invite`, `role:read`, `team:read/create/update/delete`, `billing:read`, `audit:read` |
+| Member | 4: `organization:read`, `member:read`, `role:read`, `team:read`                                                                   |
 
-The base Nestled template already includes a solid RBAC foundation:
+Role management is gated by `role:read`, `role:create`, `role:update` and `role:delete`; assigning roles to members by `member:update`. Only an owner can hand out the Owner role, and doing so asks for their current password (or a mailed code). A role can be assigned only within its own organization.
 
-- **3 default roles**: Owner (all 18 permissions), Admin (10 permissions), Member (4 read-only permissions)
-- **18 permissions** across 6 subjects: organization, member, role, billing, team, audit
-- **Frontend components**: `RequirePermission`, `useHasPermission`, `useHasAnyPermission`, `useHasAllPermissions`
-- **Backend**: `OrganizationService` handles role creation, assignment, and listing; tenancy middleware checks permissions via `OrganizationContext`
+## Platform permissions
 
-The existing Prisma schema already supports custom roles -- no schema migration is required to get started.
+The seeded platform catalog covers users (`read`, `manage`, `emulate`), organizations, audit, security, analytics, billing, the data browser and access control itself. A super admin (`isSuperAdmin`) holds every platform permission as a break-glass root path; delegate day-to-day operator work with platform roles instead.
 
-## Full implementation spec
+## Safety rules
 
-Copy the specification below and paste it into your AI coding assistant. It contains everything needed to implement this feature: database considerations, backend service, resolver, module, GraphQL operations, frontend pages, and an implementation checklist.
+- **Grant ceiling** -- in both scopes, nobody can create, update, assign, revoke or delete a role carrying access they do not hold
+- **Principal ceiling** -- delegated platform administrators cannot modify or emulate a user with equal or higher platform access, and nobody can emulate a root administrator
+- **Assigned roles** -- a role must be emptied of assignees before it can be deleted
+- **Auditing** -- role changes are recorded in the audit log
+- **Code-owned keys** -- administrators compose roles from the seeded catalogs; they cannot invent permission strings
+
+## Adding a capability
+
+1. Add the permission to the organization or platform catalog seed, with a description
+2. Seed it with an upsert (never delete unknown historical keys implicitly)
+3. Put a scoped decorator on the purpose-built resolver or controller operation
+4. Keep record ownership checks and explicit Prisma selection in the service
+5. Add refusal tests for the wrong scope, an insufficient grant and an invalid target
+6. Run `nestled-doctor`, the focused tests, the API build, SDK generation and the web typecheck
+
+The template's own guide is `docs/security/scoped-rbac.md`, with the rationale in `docs/decisions/0003-scoped-rbac-and-management-surfaces.md`. See also [Authentication & RBAC](/docs/authentication#permission-system).
+
+## Original add-on spec (historical)
+
+{% callout type="warning" title="Superseded" %}
+The spec below was written before the template shipped scoped RBAC. It describes an `RbacAdminService`, an `/admin/rbac` dashboard and a `GqlSuperAdminGuard`, and enforces permissions with `hasPermission` calls inside service methods rather than scoped decorators on the operations, so the policy is invisible to `nestled-doctor`. Its permission counts (Admin "10 permissions") are also out of date. Do not paste it into a current project; use it only to understand the design history, or for a project that has not yet taken the scoped RBAC upgrade.
+{% /callout %}
 
 ````markdown
 # Granular RBAC Management

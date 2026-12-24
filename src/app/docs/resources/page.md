@@ -57,11 +57,11 @@ Nestled generates a GraphQL API, and your custom resolvers extend it. Understand
 
 ### React Router 7
 
-The web application uses React Router 7 in framework mode — with server-side rendering, file-based routing, loaders, and actions. Routes and layouts all follow React Router conventions.
+The web application uses React Router 7 in framework mode — with server-side rendering, loaders, actions, and route middleware. Routes are not discovered from file names: every page is registered by hand in `apps/web/app/routes.tsx`.
 
 - [Framework mode](https://reactrouter.com/explanation/frameworks) — How Nestled uses React Router as a full-stack framework
 - [React Router documentation](https://reactrouter.com/) — Routing, loaders, actions, and SSR
-- [File-based routing](https://reactrouter.com/how-to/file-route-conventions) — How file names map to routes
+- [Routing](https://reactrouter.com/start/framework/routing) — Configuring routes in `routes.tsx` with `route()`, `index()`, and nested layouts
 
 ### Apollo Client
 
@@ -90,7 +90,7 @@ The monorepo is managed by Nx, which handles project structure, task running, ca
 
 ### Docker
 
-Development services (PostgreSQL, Redis, Mailhog) run in Docker containers. Production builds use a multi-stage Dockerfile.
+Development services (PostgreSQL, Redis, Mailhog) run in Docker containers. The production image is built from `.dev/Dockerfile`.
 
 - [Docker documentation](https://docs.docker.com/) — Containers, Compose, and Dockerfiles
 - [Docker Compose](https://docs.docker.com/compose/) — Multi-container applications

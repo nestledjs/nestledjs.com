@@ -49,7 +49,7 @@ These specs are written to give an AI assistant all the context it needs: existi
 
 {% quick-links %}
 
-{% quick-link title="Granular RBAC Management" icon="presets" href="/docs/granular-rbac" description="Custom role creation, permission assignment UI, super admin dashboard, and user permission auditing." /%}
+{% quick-link title="Granular RBAC Management" icon="presets" href="/docs/granular-rbac" description="Now built into the template: custom organization roles, platform roles, and the access-control console. The original spec is kept for reference." /%}
 
 {% quick-link title="Blog Publishing" icon="installation" href="/docs/blog" description="Public blog, authoring workflow, Prisma schema, GraphQL operations, SDK generation, and React Router pages." /%}
 

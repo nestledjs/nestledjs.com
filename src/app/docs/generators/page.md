@@ -8,7 +8,7 @@ nextjs:
 
 `@nestledjs/generators` contains the generators you use during normal development. They handle workspace setup, code generation from your Prisma schema, and additive scaffolding for new models.
 
-The current release is 3.0.3 and exposes six generators:
+The current release is 4.1.0, which requires Nx 24.1 (stay on 4.0.x while a workspace is on Nx 24.0, and on 3.4.x while it is on Nx 22). It exposes six generators:
 
 - `workspace-setup`
 - `crud`
@@ -22,7 +22,7 @@ Nestled keeps one always-current documentation set rather than a separate copy p
 {% /callout %}
 
 {% callout title="You rarely run these individually" %}
-In day-to-day development, `pnpm db-update` runs the schema-driven generators automatically. The full pipeline is: `prisma:generate → @nestledjs/generators:crud → @nestledjs/generators:models → @nestledjs/generators:custom → @nestledjs/generators:sdk`. You usually run generators directly only for first-time workspace setup or when regenerating one layer while debugging.
+In day-to-day development, `pnpm db-update` runs the schema-driven generators automatically. The pipeline is: `nestled-doctor → prisma:generate → verify:prisma-client → @nestledjs/generators:crud → @nestledjs/generators:models → @nestledjs/generators:sdk → @nestledjs/generators:custom`, then it refreshes `api-schema.graphql`, regenerates the typed SDK, and runs `nestled-doctor` again. See [Commands](/docs/commands) for the details. You usually run generators directly only for first-time workspace setup or when regenerating one layer while debugging.
 
 `model-extension` is intentionally not part of that pipeline — you run it by hand when you want a resolver module for a specific model.
 {% /callout %}
@@ -94,11 +94,31 @@ For each model, generates:
 
 Handles BigInt IDs with the `GraphQLBigInt` scalar. List operations use typed, bounded-depth filters that omit fields marked `@graphqlOmit`.
 
+### Read-only fields {% .no-toc %}
+
+{% version added="3.4.0" /%}
+
+Put `/// @crudReadOnly` above a Prisma field whose writes belong to an explicit application workflow:
+
+```prisma
+model StoredFile {
+  id       String @id
+  /// @crudReadOnly
+  provider StorageProvider // readable and filterable, but absent from generated create/update inputs
+}
+```
+
+The field stays in generated GraphQL output, SDK fragments, and filters, but is omitted from both generated create and update inputs, and the generated browser metadata marks it `isReadOnly`, so the admin data browser shows no editor for it. On a relation or foreign key, the annotation also removes the relation's other write aliases, including the inverse `...Id` / `...Ids` inputs on the other model. It does not change Prisma or your own application APIs; a required field without a default still needs an application create path that supplies its value. See the [3.4.0 changelog](/docs/generators-changelog#3-4-0).
+
 ### Admin-only security boundary {% .no-toc %}
 
 {% version changed="3.0.0" /%}
 
 Every generated resolver class declares both `@AdminOnly()` and `@UseGuards(GqlAuthAdminGuard)`. The guard cannot be lowered per model or per operation: `@crudAuth` was removed in 3.0.0, and the `crud`, `sdk`, `models`, and `model-extension` generators fail before writing if any model still carries it.
+
+{% version added="3.2.1" /%} Each generated operation also declares a platform permission: list, count, and single-record queries require `platform.data-browser.read`, and create, update, and delete require `platform.data-browser.manage`. They use `@RequirePlatformPermissionUnderClassGuard(...)`, which adds only the access-policy check on top of the class guard. Your platform access-control seed must define both permissions. See the [3.2.1 changelog](/docs/generators-changelog#3-2-1).
+
+{% version added="3.1.0" /%} The generator reads the guard posture from `.nestled-updates/security/generated-crud-posture.json`, the same file the doctor reads. A missing file is the normal case and means admin. `"posture": "authenticated"` exists only for a deliberate, staged rollback and emits `GqlAuthGuard` with `@Authenticated()` (and no platform permissions); anything unreadable or unknown fails closed to admin, with a warning. See the [3.1.0 changelog](/docs/generators-changelog#3-1-0).
 
 Generated create/update inputs, administrative filters, and recursive relation selection exist for the admin data browser. Do not reuse them as a user-facing API. Application workflows belong in additive custom resolvers with:
 
@@ -160,6 +180,22 @@ model OAuthAccount {
   encryptedAccessToken String   // not emitted to the GraphQL schema
 }
 ```
+
+### Nullable response fields {% .no-toc %}
+
+{% version added="3.3.0" /%}
+
+Use `/// @graphqlNullable` when a field is required in Prisma but an application resolver may return `null` for it — for example, when the caller lacks access to it:
+
+```prisma
+model AudioFile {
+  id  String @id
+  /// @graphqlNullable
+  url String
+}
+```
+
+The `models` generator emits `@Field(() => String, { nullable: true })` and `url?: string | null`. The database column stays required, generated CRUD input requirements are unchanged, and no migration is needed. The resolver remains responsible for the access check. Scalars, enums, and lists are supported (a list becomes nullable while its items stay non-null), and `@graphqlOmit` takes precedence when a field carries both. Regenerate models and the SDK after adding it.
 
 ---
 
@@ -243,7 +279,7 @@ Reads your Prisma schema and maintains the GraphQL client SDK. As of 3.0.3, it h
 
 - **Generated admin documents** at `libs/shared/sdk/src/__admin/<model>/` — recreated for every visible Prisma model, including fragments, read/count queries, create/update/delete mutations, nested relation IDs, and `_count` fields
 - **Application documents** under `libs/shared/sdk/src/graphql/<feature>/` — preserved exactly; never created or deleted based on Prisma models
-- **Shared SDK source** — updates `database-models.ts`, the core uptime/paging document, SDK exports, and GraphQL Code Generator setup
+- **Shared SDK source** — updates `database-models.ts`, the core document (`graphql/core/core.graphql`, which holds only the `CorePagingDetails` fragment since 3.2.2), SDK exports, and GraphQL Code Generator setup
 
 Write purpose-built queries, mutations, and fragments under `src/graphql/<feature>/` only after their explicit application resolver exists. Do not copy the generated admin root operations into this tree, and do not add empty `.graphql` placeholders.
 

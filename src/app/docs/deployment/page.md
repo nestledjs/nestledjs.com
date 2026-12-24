@@ -12,7 +12,7 @@ Nestled applications are ready to deploy with Docker out of the box. This guide 
 
 ## Railway (recommended)
 
-Railway is the fastest way to deploy a Nestled application. It provides managed PostgreSQL, Redis, and automatic deployments from your Git repository.
+Railway is the fastest way to deploy a Nestled application. It provides managed PostgreSQL, Redis, and automatic deployments from your Git repository. The published [Nestled.js Setup Template](https://railway.com/deploy/nestledjs-setup-template) creates four services — `api`, `web`, `Postgres` (18), and `Redis` (8.2) — which you point at your own repository and deploy branch.
 
 ### Plan your domains first
 
@@ -33,24 +33,33 @@ Railway requires `API_URL` and `SITE_URL` to be set before your first deploy. If
 
 1. **Deploy from the Nestled Railway template** — clone the pre-configured template to get Railway services, environment variables, and build commands wired up automatically
 2. **Configure environment variables** (see below) — set `API_URL` and `SITE_URL` to your planned domain names (or placeholders)
-3. **Configure build settings** (see below) — Railway templates can't set build commands or build environment, so you must do this manually before deploying
+3. **Configure build and deploy settings** (see below) — check the build, start, and pre-deploy commands and the health checks on each service before deploying
 4. **Set up custom domains** (see below) — point your real domains at your Railway services
 5. **Deploy** — once build settings and domains are configured, trigger a deploy from each service
 6. **Update `API_URL` and `SITE_URL`** — replace any placeholder values with your real domains and redeploy
 
-### Build settings (required after template deploy)
+### Build and deploy settings (check after template deploy)
 
-Railway templates cannot pre-configure build commands or the build environment, so you need to set these manually for each service.
+These are service settings in Railway, not files in your repository: Railway reads nothing from the repo for them. Don't add a `railway.json` (Railway's config-as-code is deprecated), and there is no Infrastructure-as-Code file to apply. Set them in the dashboard and check them there.
 
-**For the API service** — go to the service → **Settings** → **Build**:
+**For the API service** — go to the service → **Settings**:
 
+- **Build command**: `npm run build:api`
+- **Start command**: `npm run start:api`
+- **Pre-deploy command**: `pnpm prisma:deploy` — runs the secrets preflight and then `prisma migrate deploy` in the built image, with the service's runtime variables, before the new container takes traffic. A failing migration aborts the deploy and the previous version keeps running.
+- **Health check path**: `/api/uptime`, with a **timeout** of `300` seconds, so a container that fails to boot never replaces the running one
 - Enable **Use Metal build environment**
-- Set **Build command** to: `npm run build:api`
 
-**For the web service** — go to the service → **Settings** → **Build**:
+**For the web service** — go to the service → **Settings**:
 
+- **Build command**: `npm run build:web`
+- **Start command**: `npm run start:web`
+- Public domain on port `3000` (`PORT=3000`)
+- **Health check path**: `/healthz` — answered by the web server alone, so a web deploy never waits on the API
+- No pre-deploy command and no database URL
 - Enable **Use Metal build environment**
-- Set **Build command** to: `npm run build:web`
+
+Node.js comes from `engines.node` in `package.json` (`>=24.23.0 <25`, the Node 24 LTS line), which Railway's builder reads before `.nvmrc`.
 
 {% callout title="Batch your changes" %}
 You can configure build settings and custom domains at the same time before triggering a deploy — no need to deploy between steps. Make all your changes across both services, then hit **Deploy** once on each.
@@ -58,19 +67,36 @@ You can configure build settings and custom domains at the same time before trig
 
 ### Required environment variables
 
-Set these in your Railway service settings:
+Set these on the **api** service:
 
-| Variable           | Value                                                                                                                                                                                                                                                                                                                   |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`         | `production`                                                                                                                                                                                                                                                                                                            |
-| `PORT`             | `3000` (Railway sets this automatically)                                                                                                                                                                                                                                                                                |
-| `JWT_SECRET`       | A strong random string — generate with `openssl rand -hex 64`                                                                                                                                                                                                                                                           |
-| `API_URL`          | Your Railway API **origin** (e.g., `https://api.yourdomain.com`) — scheme + host + optional port only. Do **not** include a path or the `/api` suffix; the app appends `/api` itself. An invalid value (a path, or a bare `localhost:undefined`) fails the API at startup rather than producing broken URLs at runtime. |
-| `SITE_URL`         | Your Railway web URL (e.g., `https://yourdomain.com`)                                                                                                                                                                                                                                                                   |
-| `DATABASE_URL`     | Railway provides this from the PostgreSQL addon — the **pooled** connection your running app queries through                                                                                                                                                                                                            |
-| `DIRECT_URL`       | Optional. The **direct** (non-pooled) Postgres URL used by the Prisma CLI for migrations. Not needed by the running app; set it wherever you run `prisma migrate deploy`. See [Database initialization](#database-initialization)                                                                                       |
-| `REDIS_URL`        | Railway provides this from the Redis addon                                                                                                                                                                                                                                                                              |
-| `TRUST_PROXY_HOPS` | `1` on Railway (Heroku/Fly too), on the **api** service only — number of proxies in front of the API. Required for correct client-IP handling; see [Signup abuse protection](#signup-abuse-protection)                                                                                                                  |
+| Variable                    | Value                                                                                                                                                                                                                                                                                                                   |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`                  | `production`                                                                                                                                                                                                                                                                                                            |
+| `PORT`                      | `3000` (Railway sets this automatically)                                                                                                                                                                                                                                                                                |
+| `JWT_SECRET`                | A strong random string — generate with `openssl rand -hex 32`. See [Secrets](#secrets)                                                                                                                                                                                                                                  |
+| `API_COOKIE_SECRET`         | Its own `openssl rand -hex 32`                                                                                                                                                                                                                                                                                          |
+| `TWO_FACTOR_ENCRYPTION_KEY` | Its own `openssl rand -hex 32` — set it before any user enrolls in 2FA                                                                                                                                                                                                                                                  |
+| `API_URL`                   | Your Railway API **origin** (e.g., `https://api.yourdomain.com`) — scheme + host + optional port only. Do **not** include a path or the `/api` suffix; the app appends `/api` itself. An invalid value (a path, or a bare `localhost:undefined`) fails the API at startup rather than producing broken URLs at runtime. |
+| `SITE_URL`                  | Your Railway web URL (e.g., `https://yourdomain.com`)                                                                                                                                                                                                                                                                   |
+| `ALLOWED_ORIGINS`           | Comma-separated browser origins allowed by CORS — your web app's origin                                                                                                                                                                                                                                                 |
+| `API_COOKIE_DOMAIN`         | For a split web/API subdomain deploy, the shared domain with a leading dot (e.g., `.yourdomain.com`). Set it on the **web** service too, so the web app can clear the session cookie                                                                                                                                    |
+| `VITE_COOKIE_NAME`          | The session cookie name (e.g., `__session`) — the same value on api and web                                                                                                                                                                                                                                             |
+| `DATABASE_URL`              | Referenced from the `Postgres` service — the database's direct private-network URL. There is no connection pooler                                                                                                                                                                                                       |
+| `DIRECT_URL`                | Normally unset in production. Only the Prisma CLI reads it (it falls back to `DATABASE_URL`); set it locally when you need to run a CLI command against a database another way than the app reaches it                                                                                                                  |
+| `REDIS_URL`                 | Referenced from the `Redis` service (with `REDIS_PASSWORD`)                                                                                                                                                                                                                                                             |
+| `TRUST_PROXY_HOPS`          | `1` on Railway (Heroku/Fly too), on the **api** service only — number of proxies in front of the API. Required for correct client-IP handling; see [Signup abuse protection](#signup-abuse-protection)                                                                                                                  |
+
+`.env.example` describes every variable, including the app identity (`APP_NAME`, `APP_URL`, `APP_ADMIN_EMAILS`), `HOST`, and the query-observability flags.
+
+On the **web** service, set `PORT`, `VITE_API_URL` (the API origin), and `VITE_COOKIE_NAME`. `VITE_*` values are compiled into the bundle at build time, so changing one needs a rebuild, not a restart.
+
+### Secrets
+
+Outside local development the API **refuses to start** when `JWT_SECRET` is unset, or when `JWT_SECRET`, `API_COOKIE_SECRET`, or `TWO_FACTOR_ENCRYPTION_KEY` holds a placeholder value — the examples from `.env.example` and these docs, or anything starting `change-this`, `change-me`, `replace-with`, or `your-`. The error names the variable but never prints its value. The pre-deploy secrets preflight runs the same check, so such a deploy stops before it migrates. A real secret shorter than 32 characters, or an unset `TWO_FACTOR_ENCRYPTION_KEY`, is only warned about in the log. No secret has a built-in fallback.
+
+To change `TWO_FACTOR_ENCRYPTION_KEY` without locking out enrolled users, set the old value as `TWO_FACTOR_PREVIOUS_ENCRYPTION_KEY` alongside the new one.
+
+The API also keeps secrets out of its logs: request logs redact secrets in query strings, and `DEBUG_CONFIG=true` shows the cookie signing secret only as `[set]` or `[unset]`.
 
 ### Email configuration
 
@@ -93,7 +119,7 @@ Set these in your Railway service settings:
 | `STRIPE_WEBHOOK_SECRET`  | Webhook signing secret from Stripe dashboard |
 | `STRIPE_CURRENCY`        | `usd` (or your currency)                     |
 
-Set up the Stripe webhook endpoint in your Stripe dashboard pointing to `{API_URL}/webhooks/stripe`.
+Set up the Stripe webhook endpoint in your Stripe dashboard pointing to `{API_URL}/api/webhooks/stripe`.
 
 ### OAuth configuration (if using social login)
 
@@ -146,79 +172,41 @@ The boolean vars (`SIGNUP_THROTTLE_ENABLED`, `SIGNUP_REQUIRE_MX`, `SIGNUP_BLOCK_
 | ------------------ | ---------------------------------------- |
 | `STORAGE_PROVIDER` | `s3`, `cloudinary`, `imagekit`, or `gcs` |
 
-Then set the provider-specific keys (AWS keys for S3, etc.). Don't use `local` in production — files would be lost on redeploy.
+Then set the provider-specific keys (AWS keys for S3, etc.). Outside local development the API refuses to start on `local` (or with no `STORAGE_PROVIDER`), and on a provider whose required variables are missing; `pnpm prisma:deploy` stops before it migrates in both cases. Railway Storage Buckets work through the `s3` provider and are private, so `API_URL` must be set. See [Storage](/docs/storage).
 
-### Build and start commands
+### Redis
 
-Configure Railway to use:
-
-- **Build**: `pnpm install && pnpm build:api && pnpm build:web`
-- **Start**: `pnpm start:api` (for the API service) or `pnpm start:web` (for the web service)
+The API's auth cache and pub-sub publisher fail fast when Redis is slow or unreachable (short connect and command timeouts), so requests fall through to the database instead of hanging. At boot the API logs either `Auth cache Redis connected` or `Auth cache Redis connection failed: <reason>` — check for it after your first deploy.
 
 ### Database initialization
 
-Nestled uses versioned Prisma migrations — not `prisma db push`. This gives you a full audit trail, safe deploys, and a migration history that's committed to git. The setup is a two-phase process: create your first migration locally, then deploy it to production.
+Nestled uses versioned Prisma migrations — not `prisma db push`. This gives you a full audit trail, safe deploys, and a migration history that's committed to git. The template ships its first migration (`0_init`) under `libs/api/prisma/src/lib/migrations/`, and every deploy applies committed migrations through the api service's pre-deploy command (`pnpm prisma:deploy`). You don't run migrations against production by hand.
 
-**Step 1 — Bootstrap your local database**
+**Changing the schema**
 
-Make sure Docker is running, then run the workspace setup generator:
+1. Edit the schema in `libs/api/prisma/src/lib/schemas/`.
+2. Run `pnpm prisma:migrate` (`prisma migrate dev`) against your **local** database to create and apply a migration.
+3. Commit the new folder under `libs/api/prisma/src/lib/migrations/` and deploy — the pre-deploy command applies it.
 
-```shell
-npx nx g @nestledjs/generators:workspace-setup --name my-app
-```
+`pnpm prisma:db-push` is for throwaway prototyping only: a pushed change never reaches production and leaves the next migration to fail.
 
-This spins up a local PostgreSQL container and prepares your development environment. The generator refuses non-localhost `DATABASE_URL` values, so do not point `.env` at your Railway database for this step.
+**A database built with `db push`**
 
-**Step 2 — Create your initial migration**
+A database created with `db push` before migrations existed must be baselined once: generate the initial migration from the schema (`prisma migrate diff --from-empty --to-schema libs/api/prisma/src/lib/schemas --script`), commit it, and mark it applied on that database with `prisma migrate resolve --applied <name>`. Confirm first that the live database matches the schema.
 
-With your local database running, generate your first migration:
+**Seeding a new production database**
 
-```shell
-npx prisma migrate dev --name init
-```
-
-This creates a versioned migration file under `prisma/migrations/` and applies it to your local database. Commit this file to git — it's the source of truth for your schema history.
-
-**Step 3 — Enable the Railway TCP proxy**
-
-Railway's PostgreSQL database is private by default. To connect from your local machine:
-
-1. Open your PostgreSQL service in Railway
-2. Go to the **Settings** tab
-3. Under **Networking**, enable the **TCP Proxy**
-4. Go to the **Connect** tab and copy the **External** connection URL — it has the TCP proxy host and port pre-filled
-
-**Step 4 — Deploy migrations to production**
-
-Migrations are **not** run automatically on deploy — the Railway build and start commands (`build:api`, `start:api`) only generate the Prisma client and boot the server. Applying migrations is a deliberate step you run whenever your schema changes.
-
-You no longer swap `DATABASE_URL` for this. Instead, set `DIRECT_URL` to the Railway external URL from Step 3 and leave `DATABASE_URL` pointing at your local database:
-
-```text
-# .env — DATABASE_URL stays as-is (your local app keeps using it); just add DIRECT_URL
-DATABASE_URL="postgresql://prisma:prisma@localhost:5432/prisma"
-DIRECT_URL="postgresql://postgres:<PASSWORD>@<TCP_HOST>:<TCP_PORT>/railway"
-```
-
-The Prisma CLI prefers `DIRECT_URL` when it's set (see `prisma.config.ts`), so migration commands target Railway while your app keeps using the local `DATABASE_URL`. Apply all pending migrations:
-
-```shell
-npx prisma migrate deploy
-```
-
-This is the only step you repeat on future schema changes — no more commenting URLs in and out.
-
-Seeding is a one-time bootstrap for a brand-new production database. Unlike the migrate commands, the seed script connects through `DATABASE_URL` directly, so point it at Railway for just that one command:
+Seeding is a one-time bootstrap for a brand-new database. Railway's PostgreSQL is private by default, so to reach it from your machine enable its **TCP Proxy** (PostgreSQL service → **Settings** → **Networking**), copy the **External** connection URL from the **Connect** tab, and point the seed at it for that one command:
 
 ```shell
 DATABASE_URL="postgresql://postgres:<PASSWORD>@<TCP_HOST>:<TCP_PORT>/railway" pnpm prisma:seed
 ```
 
+You can disable the TCP proxy again afterwards to reduce the attack surface.
+
 {% callout type="warning" title="Never run migrate dev or migrate reset against production" %}
 `prisma migrate dev` and `prisma migrate reset` are destructive — they can drop and recreate your database. The template guards against this: `prisma.config.ts` blocks `migrate dev` and `migrate reset` whenever the resolved connection (`DIRECT_URL` if set, otherwise `DATABASE_URL`) is not localhost. Only `prisma migrate deploy` is meant to run against production.
 {% /callout %}
-
-You can unset `DIRECT_URL` when you're done — it only affects Prisma CLI commands, never your running app. You can also disable the TCP proxy after running migrations to reduce the attack surface, and re-enable it whenever you need to apply future migrations.
 
 ### Custom domains
 
@@ -241,7 +229,7 @@ Once your domains are live, update `API_URL` and `SITE_URL` in your Railway envi
 
 ## Docker deployment
 
-The template includes a Dockerfile at `.dev/Dockerfile` for containerized deployment.
+The template includes a Dockerfile at `.dev/Dockerfile` that builds and runs the **API** on Node 24 (`node:24.23.0-slim`) as a non-root user. The build context is filtered by the root `.dockerignore`, which keeps `.env`, key files, `.git`, and local database data out of the image. Pass secrets at run time with `-e`, never as `ARG` or `ENV` in the Dockerfile.
 
 ### Build the image
 
@@ -255,7 +243,7 @@ docker build -f .dev/Dockerfile -t my-app .
 docker run -p 3000:3000 \
   -e NODE_ENV=production \
   -e DATABASE_URL=postgresql://user:pass@host:5432/db \
-  -e JWT_SECRET=your-secret-here \
+  -e JWT_SECRET="$(openssl rand -hex 32)" \
   -e API_URL=https://api.yourdomain.com \
   -e SITE_URL=https://yourdomain.com \
   my-app
@@ -265,8 +253,8 @@ docker run -p 3000:3000 \
 
 Your Docker container needs access to:
 
-- **PostgreSQL 15** — the application database
-- **Redis** — for GraphQL subscriptions and caching
+- **PostgreSQL 18** — the application database
+- **Redis 8.2** — for GraphQL subscriptions and caching
 
 These should be provisioned separately (managed database services, or your own Docker Compose in production).
 
@@ -278,16 +266,20 @@ The template includes a GitHub Actions workflow at `.github/workflows/ci.yml` th
 
 ### What the CI pipeline does
 
-1. Checks out code with full git history
-2. Sets up pnpm and Node.js with caching
-3. Installs dependencies
-4. Runs `nx affected -t lint test build` — only tests what changed
+The workflow runs as parallel jobs on Node 24, using `nx affected` where it can so only what changed is rebuilt and retested:
+
+- **Static checks** — formatting, `nestled-doctor`, workspace typecheck, and other repository guards
+- **Secret scan** — gitleaks over the repository
+- **Lint**, **Build** (api and everything else), and **Typecheck**
+- **Tests** — API and web unit tests with coverage
+- **API e2e** — against real PostgreSQL and Redis service containers
+- **Generated artifacts** — checks that generated code is up to date
 
 An optional SonarCloud scan runs at the end **only when a `SONAR_TOKEN` secret is configured** on the repository. Fresh clones without it pass CI unchanged (the workflow logs that the scan was skipped); add a `SONAR_TOKEN` repository secret to enable code-quality analysis automatically — no workflow edit needed.
 
 ### Services
 
-The workflow spins up a PostgreSQL 15 service container for testing with these credentials:
+The e2e job starts PostgreSQL 18 and Redis 8.2 service containers, pinned to the versions production runs. The Postgres credentials are:
 
 ```text
 Host: localhost
@@ -324,10 +316,10 @@ You can also run the [automatic updater](/docs/updates) on a schedule so templat
 
 ```yaml
 - name: Check for Nestled template updates
-  run: npx @nestledjs/upgrades apply --pr
+  run: npx @nestledjs/upgrades apply --branch --pr
 ```
 
-Because `apply` works on a dedicated branch, runs your tests, and opens a PR (rolling back anything that collides with your customizations), it's safe to wire into a scheduled workflow. See [Automatic Updates](/docs/updates) for the full flow.
+With `--branch`, `apply` works on a dedicated `nestled-update/*` branch, runs your verification, and with `--pr` opens a PR; an upgrade that can't go in cleanly stays pending rather than being forced. That makes it safe to wire into a scheduled workflow. See [Automatic Updates](/docs/updates) for the full flow.
 
 ---
 
@@ -337,17 +329,16 @@ Before going live, verify each of these:
 
 ### Security
 
-- [ ] Set a strong, unique `JWT_SECRET` (at least 64 characters)
+- [ ] Set strong, unique `JWT_SECRET`, `API_COOKIE_SECRET`, and `TWO_FACTOR_ENCRYPTION_KEY` (each its own `openssl rand -hex 32`; placeholders stop the API at startup)
 - [ ] Set `NODE_ENV=production`
-- [ ] Configure CORS origins to only allow your domain (`SITE_URL`)
-- [ ] Set `TWO_FACTOR_ENCRYPTION_KEY` if using 2FA (generate with `openssl rand -hex 32`)
+- [ ] Set `ALLOWED_ORIGINS` to only your web app's origin
 - [ ] Remove or change default seed user credentials
 
 ### Database
 
 - [ ] Use a managed PostgreSQL service (not a local container)
-- [ ] Run `pnpm prisma db push` or `pnpm prisma:migrate` to initialize the schema
-- [ ] Run `pnpm prisma:seed` for initial data (admin user, countries)
+- [ ] Set the api pre-deploy command to `pnpm prisma:deploy` so committed migrations are applied on every deploy
+- [ ] Run `pnpm prisma:seed` once for initial data (admin user, countries)
 - [ ] Set up database backups
 
 ### Email
@@ -360,19 +351,19 @@ Before going live, verify each of these:
 ### Billing (if using Stripe)
 
 - [ ] Switch to live Stripe keys (`sk_live_...`, `pk_live_...`)
-- [ ] Set up the Stripe webhook endpoint: `{API_URL}/webhooks/stripe`
+- [ ] Set up the Stripe webhook endpoint: `{API_URL}/api/webhooks/stripe`
 - [ ] Configure webhook events: `checkout.session.completed`, `customer.subscription.*`, `invoice.*`
 - [ ] Test the full checkout flow with Stripe test mode first
 
 ### Storage (if using file uploads)
 
-- [ ] Use a cloud storage provider (not `local`)
-- [ ] Set provider-specific keys and bucket/container names
+- [ ] Use a cloud storage provider (not `local`; the API refuses it outside development unless `STORAGE_ALLOW_LOCAL=true`)
+- [ ] Set provider-specific keys and bucket/container names (and `API_URL` for a private S3 bucket)
 - [ ] Configure CORS on your storage bucket to allow uploads from `SITE_URL`
 
 ### Monitoring
 
 - [ ] Set up error tracking (Sentry, etc.)
-- [ ] Monitor the `/api/uptime` health check endpoint
+- [ ] Monitor the `/api/uptime` (api) and `/healthz` (web) health check endpoints
 - [ ] Set up log aggregation
 - [ ] Configure alerts for failed deployments and error spikes

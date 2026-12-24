@@ -101,7 +101,7 @@ This regenerates Prisma, generated CRUD, models, schema, and SDK types.
 
 Add blog models near the other alphabetical Prisma models in `libs/api/prisma/src/lib/schemas/schema.prisma`.
 
-Use normal generated CRUD for these models as the admin management surface, so do not add `@skipCrud`. Generated CRUD is unconditionally admin-only in generators 3. Public reads must go through custom resolvers that explicitly filter to published posts.
+Use normal generated CRUD for these models as the admin management surface, so do not add `@skipCrud`. Generated CRUD is unconditionally admin-only in generators 3 and later. Public reads must go through custom resolvers that explicitly filter to published posts.
 
 ### Prisma Schema
 
@@ -230,7 +230,7 @@ export * from './blog'
 
 Add `BlogModule` to `pluginModules` in `apps/api/src/app.module.ts`.
 
-Generated `BlogPostModule`, `BlogCategoryModule`, and `BlogTagModule` should be added to `defaultModules` after `pnpm db-update` generates them.
+Generated admin CRUD for the blog models is registered automatically through `ApiGeneratedCrudFeatureModule`; `pnpm db-update` does not create per-model modules, and none need adding to `defaultModules`. Only scaffold one with `nx g @nestledjs/generators:model-extension BlogPost` if a model needs model-specific behavior beyond this plugin.
 
 ### DTOs
 
@@ -559,7 +559,7 @@ Run:
 pnpm sdk
 ```
 
-or rely on `pnpm db-update` if it regenerates the SDK in the current workflow.
+`pnpm db-update` also regenerates the typed SDK, so this is only needed when you change `.graphql` documents without a schema change.
 
 ---
 
@@ -803,11 +803,11 @@ Route registration:
 1. Update `schema.prisma` with `BlogPost`, `BlogCategory`, `BlogTag`, `BlogBodyFormat`, and `BlogPostStatus`.
 2. Add `User.blogPosts` and `StoredFile.blogPostOgImages` relations.
 3. Run `pnpm db-update`.
-4. Confirm generated modules and resolvers exist for blog models.
+4. Confirm generated resolvers exist for blog models under `libs/api/generated-crud/feature`.
 5. Add `BlogModule`, `BlogResolver`, `BlogService`, DTOs, and output models under `libs/api/custom/src/lib/plugins/blog`.
 6. Export the plugin from `libs/api/custom/src/lib/plugins/index.ts`.
 7. Add `BlogModule` to `pluginModules` in `apps/api/src/app.module.ts`.
-8. Add generated blog modules to `defaultModules` if codegen does not wire them automatically.
+8. Do not add generated blog modules to `defaultModules`; generated CRUD is registered through `ApiGeneratedCrudFeatureModule`.
 9. Add SDK GraphQL fragments and queries under `libs/shared/sdk/src/graphql/blog`.
 10. Run `pnpm sdk` if needed.
 11. Register `/blog`, `/blog/:slug`, and `/blog/rss.xml` in `apps/web/app/routes.tsx`.
@@ -828,9 +828,8 @@ pnpm nx build web
 If project names differ, use `pnpm nx show projects --withTarget test` and `pnpm nx show projects --withTarget build` to pick the exact targets.
 
 17. Decide downstream propagation:
-    - This is a template feature add-on, so create an upgrade note if adding it to the template.
-    - Use `pnpm template:create-upgrade-note --id YYYY-MM-DD-blog-publishing`.
-    - Validate with `pnpm template:validate-upgrade-notes`.
+    - In a project cloned from the template, skip this step: upgrade notes are written only in the source template, and nothing reads a note committed downstream.
+    - Only when adding the blog to the source template itself, create an upgrade note with `pnpm template:create-upgrade-note --id YYYY-MM-DD-blog-publishing` and validate it with `pnpm template:validate-upgrade-notes`.
 
 ---
 
@@ -838,7 +837,7 @@ If project names differ, use `pnpm nx show projects --withTarget test` and `pnpm
 
 - `/blog` loads successfully and shows only currently published posts.
 - `/blog/:slug` loads a published post and returns not found for drafts or future posts.
-- Admins can create and edit posts through generated admin CRUD.
+- Admins can create and edit posts through generated admin CRUD (which requires the `platform.data-browser.manage` platform permission).
 - Public GraphQL operations cannot expose drafts, review posts, scheduled future posts, or archived posts.
 - RSS and sitemap include only public posts.
 - Header includes Blog only when blog routes are present.

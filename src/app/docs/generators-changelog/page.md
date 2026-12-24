@@ -12,6 +12,198 @@ For what each generator does, see the [Generators reference](/docs/generators). 
 
 ---
 
+## 4.1.0 {% .no-toc %}
+
+**Minor — requires Nx 24.1.**
+
+### Changed
+
+**The generators now depend on Nx 24.1.** `@nx/devkit`, `@nx/js`, and `@nx/nest` move from 24.0.5 to 24.1.1, which use minimatch 11. The generators' own code and output are unchanged.
+
+A workspace still on Nx 24.0 should stay on 4.0.x until it moves to Nx 24.1. Move the two together so only one Nx version is installed.
+
+### Upgrading
+
+Migrate the workspace to Nx 24.1.1 first, then pin the generators:
+
+```shell
+pnpm exec nx migrate 24.1.1
+pnpm install
+pnpm exec nx migrate --run-migrations
+pnpm add -E @nestledjs/generators@4.1.0
+```
+
+In the template, this release shipped alongside the move to NestJS 12 through Nx 24.1's optional `@nx/nest` migration. See [Upgrade Notes](/docs/upgrade-notes) for the template-side steps.
+
+---
+
+## 4.0.0 {% .no-toc %}
+
+**Major — requires Nx 24.** The major version reflects the Nx requirement only; generator options and generated output are unchanged.
+
+### Breaking
+
+**The generators now require Nx 24.** `@nx/devkit`, `@nx/js`, and `@nx/nest` move from 22.0.2 to 24.0.5, and the generators import `getNpmScope` from `@nx/js/internal` because Nx 23 and later no longer expose `@nx/js/src/*`. A workspace still on Nx 22 should stay on 3.4.x until it moves to Nx 24.
+
+### Changed
+
+**Built and tested with TypeScript 6.0.3 and ESLint 10.** `crud`, `models`, `sdk`, and `custom` produce byte-identical files to 3.4.1 on a template workspace.
+
+**`workspace-setup` keeps the original error.** When it rethrows a failed step, the original error is attached as `cause`. The message is unchanged.
+
+### Upgrading
+
+Move Nx and the generators together. Generators 4 on Nx 22 or 23, or generators 3.x on Nx 24, leaves the workspace with two Nx versions.
+
+```shell
+pnpm exec nx migrate 24.0.5
+pnpm install --no-frozen-lockfile
+pnpm exec nx migrate --run-migrations
+pnpm add -E @nestledjs/generators@4.0.0
+```
+
+---
+
+## 3.4.1 {% .no-toc %}
+
+**Patch — retry rolled-back generated writes.**
+
+### Fixed
+
+**Generated standalone writes retry transaction conflicts.** Generated `create<Model>`, `update<Model>`, and `delete<Model>` data-access methods are wrapped in a new generated `retryWrite` helper. It retries a complete write only when Prisma reports `P2034` (the transaction was rolled back because of a write conflict or deadlock), up to five times with jittered exponential backoff. Every other error is rethrown immediately.
+
+The retry covers generated standalone writes only. Handwritten application transactions are not retried; retry the entire transaction yourself on a serialization failure, never a single statement inside an aborted transaction.
+
+### Upgrading
+
+```shell
+pnpm add -E @nestledjs/generators@3.4.1
+pnpm db-update
+```
+
+---
+
+## 3.4.0 {% .no-toc %}
+
+**Minor — read-only CRUD fields.**
+
+### Added
+
+**New `@crudReadOnly` field annotation.** Put `/// @crudReadOnly` above a Prisma field whose writes belong to an explicit application workflow. The field stays in generated GraphQL output, SDK fragments, and filters, but is omitted from both generated create and update inputs. Generated admin browser metadata marks it `isReadOnly`, so the data browser does not render an editor for it.
+
+On a relation or foreign key, the annotation protects the whole relation: the foreign key, the relation field, and the inverse `...Id` / `...Ids` write aliases on the other model are all removed from generated inputs.
+
+The annotation does not change Prisma or handwritten application APIs. A required field without a default still needs an application create path that supplies its value.
+
+### Upgrading
+
+```shell
+pnpm add -E @nestledjs/generators@3.4.0
+pnpm db-update
+```
+
+Upgrade to 3.4.1 rather than stopping at 3.4.0.
+
+---
+
+## 3.3.0 {% .no-toc %}
+
+**Minor — nullable GraphQL response fields.**
+
+### Added
+
+**New `@graphqlNullable` field annotation.** It makes the generated `@ObjectType` field nullable in GraphQL, with an optional TypeScript property that accepts `null`, while the database column and generated CRUD input requirements stay unchanged. Use it where an application resolver intentionally returns `null` for a field the caller cannot access, without triggering GraphQL non-null propagation. The resolver remains responsible for authorization.
+
+The annotation supports scalars, enums, and lists; a list becomes nullable while its items stay non-null. `@graphqlOmit` takes precedence when a field carries both.
+
+### Fixed
+
+**Generated models import only the enums they use.** Enums referenced only by `@skipCrud` models or `@graphqlOmit` fields no longer produce unused imports. Enum exports and registration are unchanged.
+
+### Upgrading
+
+```shell
+pnpm add -E @nestledjs/generators@3.3.0
+pnpm db-update
+```
+
+The `sdk` generator owns `libs/shared/sdk/src/graphql/core/core.graphql` and, since 3.2.2, writes only the `CorePagingDetails` fragment there. If your workspace still keeps the `Uptime` query (or any other operation) in that file, move it into an application-owned sibling document such as `graphql/core/core-queries.graphql` before regenerating, keeping the operation name and fields.
+
+---
+
+## 3.2.2 {% .no-toc %}
+
+**Patch — fail early on a legacy paging filter, and stop generating the Uptime query.**
+
+### Fixed
+
+**`crud` refuses to run while `CorePagingInput` still declares `filters`.** Since 1.1.6 every generated `List<Model>Input` carries a typed `filters` override. If the template's `libs/api/core/data-access/src/lib/dto/core-paging.input.ts` still declares its own opaque `filters` field, every generated model fails with TS4114 under `noImplicitOverride`. The generator now detects that before writing output and stops with one actionable error. Remove the field from `CorePagingInput`; do not add `override` to generated code.
+
+### Changed
+
+**`sdk` no longer writes the `Uptime` query into `graphql/core/core.graphql`.** The generated core document now contains only the `CorePagingDetails` fragment. Keep any operations you need in an application-owned document beside it.
+
+### Upgrading
+
+```shell
+pnpm add -E @nestledjs/generators@3.2.2
+pnpm db-update
+```
+
+---
+
+## 3.2.1 {% .no-toc %}
+
+**Patch — declare the generated CRUD permission without re-authenticating.**
+
+### Fixed
+
+**Generated admin resolvers use `@RequirePlatformPermissionUnderClassGuard(...)`.** 3.2.0 emitted `@RequirePlatformPermission(...)`, which composes `@Authenticated()` and its own guards. On a generated resolver whose class already carries `@UseGuards(GqlAuthAdminGuard)` and `@AdminOnly()`, that added a second JWT verification and an organization-context preload on every call, and the method-level `@Authenticated()` overrode the class's `@AdminOnly()` declaration. Nothing became reachable that was not before, but each operation declared a weaker access level than the guard enforced.
+
+The `...UnderClassGuard` variant sets the same access policy and adds only the access-policy guard. It authenticates nothing itself, so use it only on methods whose class already authenticates.
+
+### Upgrading
+
+Take the template change that adds `RequirePlatformPermissionUnderClassGuard` to `libs/api/utils` first; otherwise regenerated code does not compile. Make sure your platform access-control seed catalog defines `platform.data-browser.read` and `platform.data-browser.manage` and re-seed, then:
+
+```shell
+pnpm add -E @nestledjs/generators@3.2.1
+pnpm db-update
+```
+
+Do not install 3.2.0.
+
+---
+
+## 3.2.0 {% .no-toc %}
+
+**Minor — platform permissions on generated CRUD.** Superseded by 3.2.1; do not install this version.
+
+### Added
+
+**Generated admin resolvers declare a platform permission.** Under the default `admin` posture, read operations (list, count, and single-record) declare `platform.data-browser.read`, and create, update, and delete declare `platform.data-browser.manage`. 3.2.0 emitted these through the composing `@RequirePlatformPermission(...)` decorator; see 3.2.1 for why that was wrong.
+
+---
+
+## 3.1.0 {% .no-toc %}
+
+**Minor — posture-aware generated CRUD.**
+
+### Added
+
+**`crud` reads the generated-CRUD guard posture.** The generator now reads `.nestled-updates/security/generated-crud-posture.json`, the same file the doctor and the template's guard-posture spec read, instead of hard-coding the admin guard. `"posture": "authenticated"` emits `GqlAuthGuard` and `@Authenticated()`; anything else fails closed to `GqlAuthAdminGuard` and `@AdminOnly()`.
+
+A missing file is the normal case: output is byte-identical to 3.0.x. A present but invalid file (unparseable JSON, an unknown or wrong-typed value, or a missing key) still emits admin, with a warning at generation time. This keeps `db-update` idempotent at every step of a staged guard migration.
+
+### Upgrading
+
+```shell
+pnpm add -E @nestledjs/generators@3.1.0
+pnpm db-update
+```
+
+---
+
 ## 3.0.3 {% .no-toc %}
 
 **Patch — align SDK generation with the admin-only boundary.**
