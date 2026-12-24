@@ -8,6 +8,24 @@ nextjs:
 
 Nestled includes a complete subscription and plan-based access control system built on Stripe. It provides React hooks for checking subscription status, components for protecting UI elements, and modals for prompting upgrades.
 
+Subscriptions belong to an **organization**. The hooks and components read the subscription of the user's active organization, through the `SubscriptionProvider` in `libs/web` (`libs/web/src/lib/contexts/subscription.context.tsx`). Outside the provider (for example on public pages) the hooks return empty values: no plan, no active subscription, and every feature check `false`.
+
+---
+
+## Who sees what
+
+Billing data is permission-checked on the API against the user's membership in the organization the request acts on, never against a raw "active organization" field. With the seeded roles, **Owner** holds `billing:read` and `billing:manage`, **Admin** holds `billing:read`, and **Member** holds neither.
+
+| Data or action                                                                         | Who                                |
+| -------------------------------------------------------------------------------------- | ---------------------------------- |
+| `plan`, feature and limit checks, `hasActiveSubscription`                              | Every member of the organization   |
+| `subscription`, `isTrialing`, `isCanceled`, `isPastDue`, `trialEndsAt`, `periodEndsAt` | `billing:read` or `billing:manage` |
+| Subscribe, change plan, cancel, open the Stripe customer portal                        | `billing:manage`                   |
+
+So every member keeps their organization's plan features (`useHasFeature`, `RequirePlan`, `usePlan`, `useLimit` all work for them), while trial, cancellation, and payment details stay with members who can read billing; for everyone else those fields are `null`/`false`. Platform super admins see and can do everything.
+
+The organization's **Settings → Billing** page follows the same rules: members with `billing:read` see a read-only page (plan, price, status, renewal or trial dates, usage and limits), and only `billing:manage` sees the actions. Check `billing:manage` (not a role name) when you add your own billing actions.
+
 ---
 
 ## Quick start
@@ -216,16 +234,16 @@ function MyComponent() {
 
 ```tsx
 const {
-  subscription, // Current subscription object
+  subscription, // Current subscription object (null without billing:read)
   plan, // Current plan object
   isLoading, // Loading state
   error, // Error state
-  hasActiveSubscription, // true if ACTIVE or TRIALING
-  isTrialing, // true if in trial period
-  isCanceled, // true if canceled or cancel pending
-  isPastDue, // true if payment failed
-  trialEndsAt, // Date trial ends (null if not trialing)
-  periodEndsAt, // Date current period ends
+  hasActiveSubscription, // true if ACTIVE or TRIALING (every member)
+  isTrialing, // true if in trial period (billing readers only)
+  isCanceled, // true if canceled or cancel pending (billing readers only)
+  isPastDue, // true if payment failed (billing readers only)
+  trialEndsAt, // Date trial ends (null if not trialing, or without billing:read)
+  periodEndsAt, // Date current period ends (null without billing:read)
   requireActiveSubscription, // Throws if no active subscription
 } = useSubscription()
 ```
@@ -430,6 +448,6 @@ function TrialBanner() {
 ## Next steps
 
 - Configure plans in the Stripe Dashboard
-- Sync plans to your database using the admin UI at `/settings/admin/billing`
+- Sync plans to your database with **Sync from Stripe** in the platform admin UI at `/admin/billing` (super admins only; plans are listed at `/admin/billing/plans`)
 - Define features and limits for each plan
 - Protect premium features using the components above

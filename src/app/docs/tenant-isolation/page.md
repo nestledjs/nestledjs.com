@@ -3,57 +3,60 @@ title: Tenant Isolation
 nextjs:
   metadata:
     title: Tenant Isolation
-    description: Enterprise multi-tenant data isolation in Nestled — Prisma extensions, tenancy middleware, permission guards, and organization setup.
+    description: Multi-tenant data isolation in Nestled — organization context, scoped permission decorators, service-level scoping, and organization setup.
 ---
 
-Nestled implements enterprise-grade multi-tenant data isolation using a layered security approach. Every piece of organization data is automatically protected at multiple levels, ensuring complete separation between tenants.
+Nestled isolates tenants with a layered approach: every request resolves an organization from a verified membership, every role-gated operation declares the permission it needs, and every service query names the organization it reads or writes.
+
+{% callout type="warning" title="There is no automatic query filter" %}
+The template does not inject `organizationId` into Prisma queries for you. Isolation depends on each service scoping its own queries to the organization the request was authorized for. A permission check alone never proves that a record belongs to that organization.
+{% /callout %}
 
 ---
 
 ## Architecture
 
-### Layer 1: Prisma Client Extension (database layer)
+### Layer 1: Organization context (request layer)
 
-A Prisma extension automatically injects `organizationId` filters into all queries for organization-scoped models.
+The auth guards (`GqlAuthGuard`, `GqlOrganizationScopedGuard` and `AccessPolicyGuard`) call `OrganizationContextService.attach()` on every request:
 
-```typescript
-// Without extension:
-await prisma.team.findMany()
-// Returns ALL teams from ALL organizations
-
-// With extension (organizationId: "org-123"):
-await prisma.team.findMany()
-// Automatically filtered to org-123 only
-```
-
-**Protected models**: `organization`, `organizationMember`, `invite`, `team`, `teamMember`, `auditLog`, `subscription`.
-
-### Layer 2: Tenancy Middleware (request layer)
-
-Validates organization context on every GraphQL request:
-
-1. Extract organization ID from `X-Organization-ID` header or user's `activeOrganizationId`
-2. Validate the user is a member of the organization
+1. Pick the organization: an organization-scoped API token's organization, else the `X-Organization-ID` header, else the user's `activeOrganizationId`, else the cached active organization
+2. Read the user's membership in that organization from the database
 3. Load the user's role and permissions for that organization
-4. Attach `OrganizationContext` to the request
+4. Attach `OrganizationContext` to the request, or leave it unset when there is no membership
 
-### Layer 3: Permission Guards (authorization layer)
+Membership and permissions are read fresh for each request; a cached permission snapshot never authorizes one. An operation that needs organization context and has none answers 403 `ORGANIZATION_CONTEXT_REQUIRED`, a refusal the web app shows without signing the user out.
 
-Declarative permission checking using decorators:
+### Layer 2: Scoped permission decorators (authorization layer)
+
+Declarative permission checking, enforced by `AccessPolicyGuard`:
 
 ```typescript
-@Mutation(() => Boolean)
-@UseGuards(GqlAuthGuard, PermissionsGuard)
-@RequirePermissions({ subject: 'organization', action: 'update' })
-async updateOrganization(
+@Mutation(() => Organization)
+@RequireOrganizationPermission(['organization:update'])
+async userUpdateOrganization(
   @CtxUser() user: User,
-  @CtxOrganization() org: OrganizationContext,
+  @CtxOrganizationId() organizationId: string,
+  @Args('input') input: UserUpdateOrganizationInput,
 ) {
-  // Only executes if user has organization:update permission
+  // Only executes if the user holds organization:update in this organization
 }
 ```
 
-### Layer 4: Context Decorators (developer experience)
+When an operation names its target organization in its arguments, pass `organizationIdPath` (for example `'input.organizationId'`). The guard then verifies membership in **that** organization instead of trusting the active one.
+
+### Layer 3: Service-level scoping (data layer)
+
+Services query through `ApiCoreDataAccessService` with explicit Prisma arguments, and every query on organization-owned data includes the authorized `organizationId`:
+
+```typescript
+const team = await this.data.team.findFirst({
+  where: { id: input.teamId, organizationId },
+})
+if (!team) throw new NotFoundException('Team not found')
+```
+
+### Layer 4: Context decorators (developer experience)
 
 Easy access to organization context in resolvers:
 
@@ -67,48 +70,40 @@ Easy access to organization context in resolvers:
 
 ## How to use
 
-### Automatic isolation (recommended)
-
-The system is active by default. Every authenticated GraphQL request automatically runs through authentication, tenancy validation, and organization context loading.
+### Read organization data
 
 ```typescript
 @Query(() => [Team])
-@UseGuards(GqlAuthGuard)
-async myTeams(@CtxOrganization() org: OrganizationContext) {
-  // Prisma extension automatically filters to org.organizationId
-  return this.data.team.findMany()
+@UseGuards(GqlOrganizationScopedGuard)
+@Authenticated()
+async myTeams(@CtxOrganizationId() organizationId: string) {
+  return this.data.team.findMany({ where: { organizationId } })
 }
 ```
+
+`GqlOrganizationScopedGuard` authenticates the caller and requires an organization context. Every operation must also declare its access level (`@Authenticated()` here); `GlobalAuthGuard` refuses operations that declare none.
 
 ### With permission checks
 
 ```typescript
 @Mutation(() => Team)
-@UseGuards(GqlAuthGuard, PermissionsGuard)
-@RequirePermissions({ subject: 'team', action: 'create' })
+@RequireOrganizationPermission(['team:create'])
 async createTeam(
-  @CtxOrganization() org: OrganizationContext,
+  @CtxOrganizationId() organizationId: string,
   @Args('input') input: CreateTeamInput,
 ) {
   return this.data.team.create({
     data: {
       name: input.name,
-      // organizationId automatically added by extension
+      organizationId, // always set explicitly
     },
   })
 }
 ```
 
-### Manual permission check (in services)
+### Keep policy on the operation
 
-```typescript
-import { requirePermission } from '@nestled-template/api/utils'
-
-async someServiceMethod(organizationContext: OrganizationContext) {
-  requirePermission(organizationContext, 'billing', 'manage')
-  // Throws ForbiddenException if user lacks permission
-}
-```
+Declare permission policy with the scoped decorators rather than calling `hasPermission` or `requirePermission` inside resolver bodies. `nestled-doctor` flags inline checks because they hide the operation's contract from review. Checks that depend on the record itself (ownership, state transitions, field visibility) still belong in the service. See [Authentication & RBAC](/docs/authentication#permission-system).
 
 ---
 
@@ -119,7 +114,7 @@ async someServiceMethod(organizationContext: OrganizationContext) {
 Switching organizations changes three pieces of state that must stay aligned:
 
 1. **Server state** — `switchActiveOrganization` validates membership and updates the user's `activeOrganizationId`.
-2. **Request context** — `activeOrganizationId` in local storage supplies the `X-Organization-ID` header on subsequent Apollo requests.
+2. **Request context** — `activeOrganizationId` in local storage (read and written through `safeLocalStorage`) supplies the `X-Organization-ID` header on subsequent Apollo requests.
 3. **Client state** — cached queries, route-loader data, and the active membership/permission context must be rebuilt for the new organization.
 
 The mutation is:
@@ -133,7 +128,7 @@ mutation {
 }
 ```
 
-The template's `AuthContext.switchOrganization` updates the user state after the mutation and syncs the new ID to local storage. The bundled `OrganizationSwitcher` then reloads the page. That reload is intentional: it discards the in-memory Apollo cache and reconstructs route loaders, organization data, and permissions with the new header.
+Every switch in the template (the organization picker, the header switcher and `AuthContext.switchOrganization`) goes through one shared hook, `useSwitchActiveOrganization`. It runs the mutation, and only once the API accepts it writes the answer to the Apollo cache and stores the new ID for the header; a refused switch stores nothing, and an answer that arrives after the user signed out is dropped. The bundled `OrganizationSwitcher` then reloads the page. That reload is intentional: it discards the in-memory Apollo cache and reconstructs route loaders, organization data, and permissions with the new header.
 
 {% callout type="warning" title="Treat an organization switch as a cache boundary" %}
 Never leave organization-scoped results from the previous organization in the active Apollo cache. Stale teams, members, invoices, or permissions can make the switch appear broken and, more importantly, show data from the wrong tenant.
@@ -143,7 +138,7 @@ If you replace the page reload with a fully client-side transition, preserve the
 
 ### Per-request header override
 
-For API clients or a request that intentionally targets a different organization without changing the user's active organization, set the header directly:
+For API clients or a request that intentionally targets a different organization without changing the user's active organization, set the header directly. The user must still be a member of that organization. An organization-scoped API token cannot be pointed at another organization this way: the request is refused with 403 `API_TOKEN_ORGANIZATION_MISMATCH`.
 
 ```typescript
 const client = new ApolloClient({
@@ -159,7 +154,7 @@ const client = new ApolloClient({
 
 ## Important considerations
 
-### Models without automatic isolation
+### Models that are not organization-scoped
 
 Some models are intentionally not scoped to organizations:
 
@@ -170,8 +165,8 @@ Some models are intentionally not scoped to organizations:
 
 For dual-ownership models, check both `userId` and `organizationId` explicitly.
 
-{% callout type="warning" title="Do not bypass the extension" %}
-Always use the injected `ApiCoreDataAccessService` for database queries. Creating a raw `PrismaClient` instance bypasses tenant isolation entirely.
+{% callout type="warning" title="Keep generated CRUD out of application code" %}
+Use the injected `ApiCoreDataAccessService` with explicit Prisma arguments for application queries. Generated CRUD is admin-only: application resolvers must not import `ApiCrudDataAccessService`, generated CRUD DTOs, or its recursive selector, because generic filters and relation selection would let a caller query across tenants. ESLint and `nestled-doctor` enforce this boundary.
 {% /callout %}
 
 ---
@@ -179,8 +174,10 @@ Always use the injected `ApiCoreDataAccessService` for database queries. Creatin
 ## Adding new models
 
 1. Add the model to your Prisma schema with an `organizationId` field
-2. Add the model name to the `ORGANIZATION_SCOPED_MODELS` array in the tenant isolation extension
-3. Run `pnpm db-update` -- automatic isolation is applied immediately
+2. Run `pnpm db-update` to regenerate the client, API and SDK
+3. Add any new permission keys to the organization permission catalog seed, in the same change as the operations that use them
+4. Write purpose-built resolvers with `@RequireOrganizationPermission(...)`, and scope every query in the service by `organizationId`
+5. Add refusal tests: another organization's record, a missing permission, and a missing organization context
 
 ---
 
@@ -189,24 +186,23 @@ Always use the injected `ApiCoreDataAccessService` for database queries. Creatin
 ### Enable query logging
 
 ```shell
-LOG_PRISMA_QUERIES=true npm run dev:api
+LOG_PRISMA_QUERIES=true pnpm dev:api
 ```
 
-You will see the automatic `organizationId` injection:
+Check that every query on organization-owned data carries the organization in its `WHERE` clause:
 
 ```sql
--- Before extension:
-SELECT * FROM "Team" WHERE "id" = $1
-
--- After extension:
 SELECT * FROM "Team" WHERE "id" = $1 AND "organizationId" = $2
 ```
+
+`LOG_PRISMA_QUERIES` is ignored when `NODE_ENV=production`, because query parameters contain user data.
 
 ### Check organization context
 
 ```typescript
 @Query(() => String)
-@UseGuards(GqlAuthGuard)
+@UseGuards(GqlOrganizationScopedGuard)
+@Authenticated()
 async debugContext(@CtxOrganization() org: OrganizationContext) {
   return JSON.stringify(org, null, 2)
 }
@@ -231,42 +227,16 @@ Returns:
 
 ## Performance
 
-The Prisma extension adds roughly 0.1ms per query. For high-traffic applications, the tenancy middleware supports:
+Organization context costs one membership lookup per request. Within a request the context is reused, and DataLoader batches membership lookups; Redis remembers each user's active organization. Permissions are deliberately not served from a cross-request cache, so a role change takes effect on the next request.
 
-- Redis caching of organization memberships
-- JWT tokens with embedded organization context
-- Request-scoped caching
-
-See [Authentication & RBAC](/docs/authentication) for details on the three-tier caching strategy.
+See [Authentication & RBAC](/docs/authentication#caching-strategy) for details on the three-tier caching strategy.
 
 ---
 
-## Migrating existing users to organizations
-
-If you have user accounts that were created before multi-tenancy was implemented, those users will not have organizations. Run the migration script to fix this:
-
-```shell
-pnpm migrate:add-orgs
-```
-
-This script:
-
-- Finds all users without any organization memberships
-- Creates a default organization for each user
-- Creates default roles (Owner, Admin, Member) for each organization
-- Adds the user as the Owner
-- Sets the new organization as the user's active organization
-
-### After running the migration
-
-1. Log out and log back in to refresh your session
-2. Check the organization switcher in the top navigation
-3. Verify you are the Owner of your organization with full permissions
-
-{% callout title="Production" %}
-Back up your database before running this migration in production. Test on a staging environment first and consider running during a maintenance window.
-{% /callout %}
+## Organization setup
 
 ### Registration flow
 
-When a new user registers, the backend automatically creates a default organization with three roles (Owner, Admin, Member), assigns the user as Owner, and sets it as their active organization. No manual migration is needed for newly registered users.
+When a new user registers, the backend automatically creates a default organization with three roles (Owner, Admin, Member), assigns the user as Owner, and sets it as their active organization. The organization is named from the signup form, or after the user's first name. With `REQUIRE_EMAIL_VERIFICATION=true`, the organization is created when the account verifies its email instead.
+
+Removing a member, or deleting an organization, clears `activeOrganizationId` for every user whose active organization it was, in the same transaction.

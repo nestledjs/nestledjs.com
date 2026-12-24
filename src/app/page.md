@@ -69,7 +69,7 @@ Run these in separate terminals:
 ```shell
 nx serve api       # API on http://localhost:3000
 nx serve web       # Web app on http://localhost:4200
-pnpm sdk watch     # Auto-regenerate types on changes
+pnpm sdk:watch     # Auto-regenerate types on changes
 ```
 
 Visit `http://localhost:4200` and register your first account — the first user to register automatically becomes the super admin with full access to the admin dashboard and all management features.

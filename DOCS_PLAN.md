@@ -46,7 +46,7 @@ Navigation (left sidebar):
   5. Design your Prisma schema at `libs/api/prisma/src/lib/schemas/schema.prisma`
   6. `pnpm db-update` — generates your entire API, SDK, and admin CRUD
   7. `pnpm prisma db push` — applies schema to database
-  8. Start dev: `nx serve api`, `nx serve web`, `pnpm sdk watch`
+  8. Start dev: `nx serve api`, `nx serve web`, `pnpm sdk:watch`
   9. Visit `http://localhost:4200` — you have a working app
 - **What you get out of the box** (brief feature list):
   - Authentication (register, login, password reset, email verification)
@@ -73,8 +73,8 @@ Navigation (left sidebar):
 **Content**:
 
 - **Prerequisites**:
-  - Node.js 20+ (template uses Node 22)
-  - pnpm (`npm install -g pnpm`)
+  - Node.js 24.23 or later, below 25 (template pins 24.23.0)
+  - pnpm 10.33 (`npm install -g pnpm@10.33.0`)
   - Git
   - Docker (required for PostgreSQL, Redis, Mailhog)
 - **Clone the template**:
@@ -124,7 +124,7 @@ Navigation (left sidebar):
   ```
   nx serve api      # API on http://localhost:3000
   nx serve web      # Web on http://localhost:4200
-  pnpm sdk watch    # Auto-generate types on schema changes
+  pnpm sdk:watch    # Auto-generate types on schema changes
   ```
 - **Verify it works**:
   - Visit http://localhost:4200 — should see login page
@@ -145,7 +145,7 @@ Navigation (left sidebar):
 - **Development commands**:
   - `nx serve api` — Start API dev server (port 3000)
   - `nx serve web` — Start web dev server (port 4200)
-  - `pnpm sdk watch` — Watch GraphQL operations and regenerate types
+  - `pnpm sdk:watch` — Watch GraphQL operations and regenerate types
   - `pnpm dev:api` — Alias for nx serve api
   - `pnpm dev:web` — Alias for nx serve web
 - **The most important command — `pnpm db-update`**:
@@ -168,7 +168,7 @@ Navigation (left sidebar):
 - **Code generation commands**:
   - `pnpm generate:models` — Generate TypeScript models from Prisma schema
   - `pnpm sdk` — Run GraphQL codegen once
-  - `pnpm sdk watch` — Watch mode for GraphQL codegen
+  - `pnpm sdk:watch` — Watch mode for GraphQL codegen
 - **Build commands**:
   - `pnpm build:api` — Build API for production
   - `pnpm build:web` — Build web for production (if aliased, otherwise `nx build web`)
@@ -284,13 +284,13 @@ Navigation (left sidebar):
 - **Tech stack summary table**:
   | Layer | Technology |
   |---|---|
-  | Monorepo | Nx 22 |
-  | API | NestJS 11 |
-  | Database | Prisma 7 + PostgreSQL 15 |
+  | Monorepo | Nx 24.1 |
+  | API | NestJS 12 |
+  | Database | Prisma 7 + PostgreSQL 18 |
   | API Protocol | GraphQL (Apollo Server 5) |
   | Frontend | React 19 + React Router 7 |
   | Styling | Tailwind CSS 4 |
-  | Build | Vite + Webpack (API) |
+  | Build | Vite 8 + Webpack (API) |
   | Testing | Vitest |
   | Auth | Passport JWT + Sessions |
   | Billing | Stripe |
@@ -382,9 +382,9 @@ Document the full order as listed in the nestled README, with a note that this h
     - TWO_FACTOR_ENCRYPTION_KEY (if using 2FA)
   - Deploy
 - **Docker deployment** (manual):
-  - The Dockerfile at `.dev/Dockerfile` (Node 22-slim, pnpm)
+  - The Dockerfile at `.dev/Dockerfile` (Node 24.23-slim, pnpm)
   - Build: `docker build -f .dev/Dockerfile -t my-app .`
-  - Required services: PostgreSQL 15, Redis
+  - Required services: PostgreSQL (the template develops against 18), Redis
   - Environment variables (same as above)
 - **CI/CD with GitHub Actions**:
   - Explain the existing `.github/workflows/ci.yml`

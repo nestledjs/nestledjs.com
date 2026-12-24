@@ -129,6 +129,8 @@ pnpm db-update
 
 The full pipeline is important. It regenerates CRUD resolvers and data access, GraphQL models, database model metadata, admin SDK operations, and typed SDK output together.
 
+Once the workspace is clean on 3.0.3, you can continue to the current release. Take the later upgrades in order, since two of them have prerequisites: 3.2.1 needs the template's `RequirePlatformPermissionUnderClassGuard` decorator in `libs/api/utils` and the `platform.data-browser.read` / `platform.data-browser.manage` permissions in your access-control seed, and 4.x requires Nx 24 (4.1.0 requires Nx 24.1). See the [generators changelog](/docs/generators-changelog) for each step.
+
 If generation reports `Remove @crudAuth from: ...`, return to steps 1–3. Do not bypass the check: it exists to prevent a stale annotation from looking like an active policy.
 
 If application code imported the removed programmatic helpers — `parseCrudAuth`, `getCrudAuthForModel`, `getGuardForAuthLevel`, or `getAccessLevelDecoratorForAuthLevel` — replace that design rather than copying those helpers locally.
@@ -155,7 +157,7 @@ Before deploying, check both sides of the change.
 
 **Generated admin CRUD:**
 
-- Every generated resolver class under `libs/api/generated-crud/feature/` declares `@AdminOnly()` and `@UseGuards(GqlAuthAdminGuard)`.
+- Every generated resolver class under `libs/api/generated-crud/feature/` declares `@AdminOnly()` and `@UseGuards(GqlAuthAdminGuard)`. On 3.2.1 or later, each generated operation also declares its `platform.data-browser.read` or `platform.data-browser.manage` permission.
 - No generated resolver contains `@Public()`, `@Authenticated()`, or a custom guard.
 - The regenerated GraphQL schema still contains one copy of each expected admin root field.
 - The admin data browser can still read, filter, create, update, and delete as a super admin.

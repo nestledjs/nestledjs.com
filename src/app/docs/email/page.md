@@ -14,12 +14,10 @@ Nestled includes a built-in email service that supports multiple providers. In d
 
 ### Option A: Mailhog (recommended)
 
-Mailhog is already included in the Docker Compose stack. When you run `pnpm dev`, it starts automatically.
+Mailhog is included in the local Docker Compose stack (`.dev/docker-compose.yml`) alongside Postgres and Redis. Start the stack with:
 
 ```shell
-# If running standalone:
-brew install mailhog
-mailhog
+pnpm docker:up
 ```
 
 Then in your `.env` file:
@@ -33,19 +31,21 @@ SMTP_PASS=test
 
 Access the Mailhog UI at [http://localhost:8025](http://localhost:8025) to view captured emails.
 
+Mailhog's ports are published on `127.0.0.1` only, so captured emails are never reachable from other machines on your network. The host ports come from `MAILHOG_SMTP_PORT` and `MAILHOG_UI_PORT` in `.env` (defaults `1025` and `8025`); if you change `MAILHOG_SMTP_PORT`, set `SMTP_PORT` to the same value.
+
 ### Option B: Mailtrap
 
 [Mailtrap](https://mailtrap.io) is a cloud-based email testing service. Sign up for a free account, copy your SMTP credentials from the inbox settings, and update your `.env` file.
 
-### Option C: Disable email
+### Option C: Log emails instead of sending them
 
-The application still works without email, but users will not receive verification or password reset emails.
+Set `EMAIL_PROVIDER=mock` to use the mock provider, which logs each email's recipient and subject to the API log instead of sending it. This is what tests and CI use. Users will not receive verification or password reset emails.
 
 ---
 
 ## Production setup
 
-Configure your `.env` file with real SMTP credentials:
+Set `EMAIL_PROVIDER=smtp` (the default) and real SMTP credentials on the API service:
 
 ```env
 # SendGrid
@@ -75,12 +75,17 @@ Templates are located in `libs/api/integrations/src/lib/email/templates/`. Each 
 
 The built-in templates:
 
-| Template                         | Purpose                      |
-| -------------------------------- | ---------------------------- |
-| `email-verification.template.ts` | Verify email addresses       |
-| `password-reset.template.ts`     | Password reset requests      |
-| `password-changed.template.ts`   | Password change notification |
-| `welcome.template.ts`            | Welcome email for new users  |
+| Template                                | Purpose                                                       |
+| --------------------------------------- | ------------------------------------------------------------- |
+| `email-verification.template.ts`        | Verify email addresses                                        |
+| `password-reset.template.ts`            | Password reset requests                                       |
+| `password-changed.template.ts`          | Password change notification                                  |
+| `welcome.template.ts`                   | Welcome email for new users                                   |
+| `twofa-enabled.template.ts`             | Two-factor authentication was turned on                       |
+| `organization-invitation.template.ts`   | Invitation to join an organization                            |
+| `account-confirmation-code.template.ts` | One-time code to confirm a sensitive account change           |
+| `account-security-notice.template.ts`   | Security-relevant account changes (e.g. email change request) |
+| `unused-account-notice.template.ts`     | Warning before an unused account is deactivated               |
 
 ### Creating a new template
 

@@ -21,7 +21,7 @@ my-app/
 ├── libs/
 │   ├── api/                  # Backend libraries
 │   │   ├── config/           # Environment & app configuration
-│   │   ├── core/             # Core framework (4 layers)
+│   │   ├── core/             # Core framework (data-access, feature, models)
 │   │   ├── custom/           # Your business logic
 │   │   ├── generated-crud/   # Auto-generated CRUD (don't edit)
 │   │   ├── integrations/     # Email, SMS, storage, Stripe
@@ -31,13 +31,16 @@ my-app/
 │   │   ├── apollo/           # Apollo Client configuration
 │   │   ├── sdk/              # Auto-generated GraphQL SDK
 │   │   ├── styles/           # Tailwind CSS
-│   │   └── utils/            # Shared utilities
-│   ├── web/                  # Web-specific utilities
+│   │   └── utils/            # Shared utilities (incl. safe browser storage)
+│   ├── web/                  # Web hooks, contexts, layouts, components
 │   └── web-ui/               # Component library (Storybook)
-├── .dev/                     # Docker Compose, Dockerfile
-├── scripts/                  # Test DB management, E2E runner
-└── tools/                    # Migration guides
+├── .dev/                     # Docker Compose (local services), Dockerfile
+├── .nestled-updates/         # Upgrade notes and doctor configuration
+├── scripts/                  # Dev tooling, test DB management, secrets preflight
+└── tools/                    # Workspace tooling (Nx typecheck plugin, fragment-to-select)
 ```
+
+Some building blocks ship as npm packages rather than as libraries in your workspace, so they update through normal dependency upgrades: `@nestledjs/data-browser` and `@nestledjs/shared-components` (the admin data browser and its UI), `@nestledjs/access-control` (the admin access-control screens), `@nestledjs/mcp` (the [MCP server](/docs/mcp) and its OAuth server), and `@nestledjs/forms`.
 
 Every library uses the `@nestled-template/` path alias prefix, so imports are clean:
 
@@ -57,7 +60,7 @@ Backend libraries follow a consistent layering pattern:
 - **models** — TypeScript types and GraphQL object types
 - **helpers** — Utility functions specific to that library
 
-For example, `libs/api/core/` contains `core/data-access`, `core/feature`, `core/helpers`, and `core/models`. This separation keeps concerns clean and enables Nx to cache and rebuild only what changed.
+For example, `libs/api/core/` contains `core/data-access`, `core/feature`, and `core/models`. This separation keeps concerns clean and enables Nx to cache and rebuild only what changed.
 
 ---
 
@@ -96,11 +99,12 @@ The custom library has three folders, each with a distinct purpose:
 | `billing/`        | Stripe subscriptions, checkout, webhook handling                                      |
 | `security/`       | Security event tracking, audit logging                                                |
 | `storage/`        | Multi-provider file uploads (S3, Cloudinary, ImageKit, GCS, local)                    |
-| `api-tokens/`     | Bearer token authentication                                                           |
+| `api-tokens/`     | Personal, organization, and admin API tokens (bearer authentication)                  |
+| `mcp/`            | MCP tools and the host adapter for `@nestledjs/mcp`                                   |
+| `access-control/` | Platform access roles and permissions (the admin access-control screens)              |
 | `contact-mailer/` | Email sending with templates                                                          |
-| `tenancy/`        | Organization context middleware                                                       |
 
-**`custom/src/lib/middleware/`** — NestJS middleware like the tenancy middleware that sets organization context on every request.
+**`custom/src/lib/middleware/`** — NestJS middleware, such as the API-token middleware that authenticates bearer tokens. Organization context is not set by middleware: Nest middleware runs before guards, so it is resolved and membership-checked by the guards (see [Multi-tenancy](#multi-tenancy)).
 
 ### `libs/api/integrations/` — external service providers
 
@@ -189,7 +193,7 @@ For the full authentication flow, permission system, guards, and frontend integr
 
 ## Multi-tenancy
 
-Nestled uses an organization-based multi-tenancy model where every piece of data is scoped to an organization. A Prisma client extension automatically injects `organizationId` filters into all queries for organization-scoped models, and a tenancy middleware validates organization membership on every request.
+Nestled uses an organization-based multi-tenancy model where data is scoped to an organization. The organization a request acts on is resolved by the auth guards (`GqlAuthGuard`, `GqlOrganizationScopedGuard`, `AccessPolicyGuard`) through `OrganizationContextService`: from an explicit organization id, an organization-scoped API token, the `x-organization-id` header, or the user's active organization — and it is always checked against the user's current membership in the same request. Resolvers read it with `@CtxOrganizationId()` and scope their Prisma queries with explicit `where` clauses, never with a caller-supplied id that has not been membership-checked.
 
 Organizations add members through an invite system with role-based permissions. Three default roles (Owner, Admin, Member) are created for each organization.
 
@@ -220,9 +224,9 @@ The app module composes three tiers:
 
 The API bootstraps with a security middleware stack:
 
-- **Helmet** — HTTP security headers (CSP disabled for GraphQL playground)
+- **Helmet** — HTTP security headers, with a Content Security Policy that allows the GraphQL playground
 - **CORS** — Configurable origin validation
-- **Cookie parser** — For JWT token extraction
+- **Cookie parser** — For session token extraction
 - **HTTPS redirect** — Redirects HTTP to HTTPS in production (via X-Forwarded-Proto)
 - **Raw body parsing** — For Stripe webhook signature verification
 
@@ -232,34 +236,31 @@ The API bootstraps with a security middleware stack:
 
 ### React Router 7
 
-The frontend uses React Router 7 with server-side rendering and file-based routing:
+The frontend uses React Router 7 with server-side rendering. Routes are declared explicitly in `apps/web/app/routes.tsx`, which maps URLs to the files under `apps/web/app/routes/`:
 
 ```text
 apps/web/app/routes/
-├── _layout.tsx                    # Root shell
-├── _authenticated/                # Protected routes
-│   ├── settings/
-│   │   ├── profile.tsx
-│   │   ├── security.tsx
-│   │   ├── billing.tsx
-│   │   └── organization.tsx
-│   ├── admin/
-│   │   ├── users.tsx
-│   │   ├── organizations.tsx
-│   │   └── audit-logs.tsx
-│   └── members/
-├── _public/                       # Auth pages
+├── _layout.tsx                    # Root shell (global context, Apollo)
+├── _public/                       # Public and auth pages
 │   ├── login.tsx
 │   ├── register.tsx
 │   ├── forgot-password.tsx
 │   ├── reset-password.tsx
 │   └── verify-email.tsx
+├── _authenticated/                # Layout for signed-in areas
+├── settings/                      # Profile, security, organization, members,
+│                                  #   billing, API tokens, AI & MCP, ...
+├── admin/                         # Platform admin: users, organizations, billing,
+│                                  #   data browser, access control, audit logs, ...
+├── members/
 ├── pricing.tsx
 ├── checkout/
+├── mcp-connect.tsx                # MCP OAuth consent page
+├── healthz.ts                     # Web health check
 └── logout.tsx
 ```
 
-Route groups (`_authenticated/`, `_public/`) apply layout wrappers — the authenticated layout checks for a valid session, and the public layout provides the auth page shell.
+Layout routes (`_layout.tsx`, `_public/`, `_authenticated/`) apply layout wrappers — the authenticated layout checks for a valid session, and the public layout provides the auth page shell. `/healthz` sits outside every layout, so the deploy health check never calls the API.
 
 ### State management
 
@@ -270,6 +271,10 @@ Route groups (`_authenticated/`, `_public/`) apply layout wrappers — the authe
 ### Styling
 
 Tailwind CSS 4 with the Vite plugin for zero-config setup. The shared styles library at `libs/shared/styles/` provides the base Tailwind import.
+
+### Browser storage
+
+Some browsers block `localStorage` and `sessionStorage` (Safari with "Block All Cookies", some in-app browsers and privacy modes), and merely reading them then throws. Use `safeLocalStorage` and `safeSessionStorage` from `@nestled-template/shared/utils` (`get`, `set`, `remove`, `isAvailable`), which treat any failure, and a server render, as "not stored". A lint rule in the root `eslint.config.mjs` fails on direct use of either storage object outside the helper and tests.
 
 ---
 
@@ -283,7 +288,7 @@ Full subscription lifecycle management:
 - Checkout session creation
 - Webhook handling for subscription events (created, updated, deleted, invoice paid/failed)
 - Subscription status tracking per organization
-- Test mode works with `stripe listen --forward-to localhost:3000/webhooks/stripe`
+- Test mode works with `stripe listen --forward-to localhost:3000/api/webhooks/stripe`
 
 ### Email
 
@@ -291,7 +296,7 @@ Multi-provider email with templates — SMTP for production (SendGrid, AWS SES, 
 
 ### File storage
 
-Multi-provider file uploads with S3, Cloudinary, ImageKit, GCS, and local storage. Set `STORAGE_PROVIDER` in your `.env` and configure the provider-specific keys. See [Storage](/docs/storage) for provider comparison and configuration.
+Multi-provider file uploads with S3 (and S3-compatible services), Cloudinary, ImageKit, GCS, and local storage (development only). Set `STORAGE_PROVIDER` in your `.env` and configure the provider-specific keys. See [Storage](/docs/storage) for provider comparison and configuration.
 
 ### SMS
 
@@ -301,22 +306,29 @@ Twilio integration for SMS-based two-factor authentication.
 
 ## Tech stack
 
-| Layer             | Technology              | Version |
-| ----------------- | ----------------------- | ------- |
-| Monorepo          | Nx                      | 22.5    |
-| API framework     | NestJS                  | 11.x    |
-| API protocol      | GraphQL (Apollo Server) | 5.x     |
-| Database ORM      | Prisma                  | 7.x     |
-| Database          | PostgreSQL              | 15      |
-| Frontend          | React                   | 19      |
-| Routing           | React Router            | 7.x     |
-| GraphQL client    | Apollo Client           | 4.x     |
-| Styling           | Tailwind CSS            | 4.x     |
-| Build (API)       | Webpack                 | 5.x     |
-| Build (Web)       | Vite                    | 7.x     |
-| Testing           | Vitest                  | 4.x     |
-| Auth              | Passport JWT            | —       |
-| Billing           | Stripe                  | 19.x    |
-| Email             | Nodemailer              | 7.x     |
-| Caching           | Redis (ioredis)         | —       |
-| Component library | Storybook               | 10.x    |
+| Layer             | Technology              | Version         |
+| ----------------- | ----------------------- | --------------- |
+| Runtime           | Node.js                 | 24 LTS (24.23+) |
+| Package manager   | pnpm                    | 10.33           |
+| Monorepo          | Nx                      | 24.1            |
+| Language          | TypeScript              | 6.0             |
+| API framework     | NestJS                  | 12.x            |
+| API protocol      | GraphQL (Apollo Server) | 5.x             |
+| Database ORM      | Prisma                  | 7.x             |
+| Database          | PostgreSQL              | 18              |
+| Frontend          | React                   | 19.1            |
+| Routing           | React Router            | 7.x             |
+| GraphQL client    | Apollo Client           | 4.x             |
+| Styling           | Tailwind CSS            | 4.x             |
+| Build (API)       | Webpack                 | 5.x             |
+| Build (Web)       | Vite                    | 8.x             |
+| Testing (API)     | Jest                    | 30.x            |
+| Testing (Web/E2E) | Vitest                  | 4.x             |
+| Linting           | ESLint                  | 10.x            |
+| Auth              | Passport JWT            | —               |
+| Billing           | Stripe                  | 22.x            |
+| Email             | Nodemailer              | 10.x            |
+| Caching           | Redis (ioredis)         | 8.2 (server)    |
+| Component library | Storybook               | 10.x            |
+
+NestJS 12 is ESM-only, and Jest loads it only on Node 24.9 or later with `--experimental-vm-modules` (already set on the Jest targets).
