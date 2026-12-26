@@ -39,9 +39,16 @@ Located at `libs/api/custom/src/lib/plugins/auth/session.service.ts`, the sessio
 
 ### Concurrent session limits
 
-Each user can have at most 5 active sessions. When a new session would exceed the limit, the least recently active session is automatically invalidated.
+`SESSION_MAX_CONCURRENT` sets how many active (valid, unexpired) sessions one user may hold at once. The default is 5.
 
-`SessionService` reads the limit from the `session.maxConcurrent` configuration key. The template's configuration (`libs/api/config/src/lib/configuration.ts`) does not map any environment variable to that key, so the limit stays 5 unless you add one there.
+```shell
+# .env — optional
+SESSION_MAX_CONCURRENT=5
+```
+
+Signing in past the limit ends the user's least recently active session (the one with the oldest `lastActiveAt`) to make room for the new one; the user is not refused. If the user already holds more sessions than the limit — for example after you lower it — enough of the least recently active ones are ended to bring them back under it.
+
+The value must be a whole number of at least 1, or the API refuses to start: config validation (`libs/api/config/src/lib/validation.ts`) rejects `0`, negative and fractional values, since a limit of 0 would sign every user out on each sign-in. `configuration.ts` maps the variable to the `session.maxConcurrent` key that `SessionService` reads.
 
 ### Device detection
 
@@ -193,7 +200,7 @@ model UserSession {
 - **IP privacy** -- IP addresses are stored for security and should be handled according to your privacy policy
 - **Session rotation** -- session IDs are unique per login and are not rotated during an active session
 - **2FA integration** -- the `twoFactorVerified` flag is updated after successful two-factor verification
-- **Concurrent limits** -- prevents resource exhaustion from unlimited sessions
+- **Concurrent limits** -- `SESSION_MAX_CONCURRENT` (default 5) caps the sessions one user holds at once; a sign-in past it ends their least recently active session
 - **Audit log** -- logout, ending one session and ending all sessions are recorded as `LOGOUT`, `SESSION_INVALIDATED` and `ALL_SESSIONS_INVALIDATED` audit entries
 
 ---
