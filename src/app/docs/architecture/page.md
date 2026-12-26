@@ -276,6 +276,8 @@ Tailwind CSS 4 with the Vite plugin for zero-config setup. The shared styles lib
 
 Some browsers block `localStorage` and `sessionStorage` (Safari with "Block All Cookies", some in-app browsers and privacy modes), and merely reading them then throws. Use `safeLocalStorage` and `safeSessionStorage` from `@nestled-template/shared/utils` (`get`, `set`, `remove`, `isAvailable`), which treat any failure, and a server render, as "not stored". A lint rule in the root `eslint.config.mjs` fails on direct use of either storage object outside the helper and tests.
 
+The root layout renders `<SafeScrollRestoration />` (from `apps/web/app/safe-scroll-restoration.tsx`) instead of React Router's `<ScrollRestoration />`. It uses React Router's own scroll-restoration hook and the same inline restore script, but with every storage access guarded, so a browser that blocks storage loses only the saved scroll position, not the page.
+
 ---
 
 ## Integrations
